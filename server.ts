@@ -5,10 +5,13 @@ import { createServer as createViteServer } from 'vite';
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   CatatanTahap,
   GuruRecord,
   PengaturanSekolah,
   PenilaianItem,
+  PenilaianKepsekItem,
   PoinBerkasItem,
   RekapGuru,
   StatusPoinBerkas,
@@ -20,12 +23,19 @@ import type {
   UserRole,
 } from './src/types.ts';
 import {
+  DEFAULT_ASPEK_KEPSEK,
   DEFAULT_BK_ASPEK_EVALUASI,
   DEFAULT_BK_ASPEK_PELAKSANAAN,
   DEFAULT_BK_ASPEK_PERSIAPAN,
+  DEFAULT_PKKS_KOMPONEN,
   DEFAULT_POIN_BERKAS,
+  OBSOLETE_BK_ASPEK_IDS,
   getAspekForGuru,
+  hasLegacyBkTemplate,
   hitungPredikat,
+  hitungPredikatBK,
+  isGuruBK,
+  isValidHttpUrl,
   resolveAspekTargetMapel,
 } from './src/types.ts';
 
@@ -39,6 +49,9 @@ interface SadigDb {
   penilaian: PenilaianItem[];
   catatanTahap: CatatanTahap[];
   pengaturan: PengaturanSekolah;
+  aspekKepsek?: AspekKepsekItem[];
+  berkasKepsek?: BerkasKepsekItem[];
+  penilaianKepsek?: PenilaianKepsekItem[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -381,6 +394,9 @@ function createSeedDatabase(): SadigDb {
   };
 
   const poinBerkas: PoinBerkasItem[] = DEFAULT_POIN_BERKAS.map((p) => ({ ...p }));
+  const aspekKepsek: AspekKepsekItem[] = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+  const berkasKepsek: BerkasKepsekItem[] = [];
+  const penilaianKepsek: PenilaianKepsekItem[] = [];
 
   return {
     users,
@@ -392,6 +408,9 @@ function createSeedDatabase(): SadigDb {
     penilaian,
     catatanTahap,
     pengaturan,
+    aspekKepsek,
+    berkasKepsek,
+    penilaianKepsek,
   };
 }
 
@@ -429,16 +448,28 @@ function loadDb(): SadigDb {
       parsed.poinBerkas = DEFAULT_POIN_BERKAS.map((p) => ({ ...p }));
       migrated = true;
     }
-    if (!parsed.aspekPersiapan.some((a) => resolveAspekTargetMapel(a) === 'BK')) {
-      parsed.aspekPersiapan.push(...DEFAULT_BK_ASPEK_PERSIAPAN.map((a) => ({ ...a })));
+    if (!Array.isArray(parsed.aspekKepsek) || parsed.aspekKepsek.length === 0) {
+      parsed.aspekKepsek = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
       migrated = true;
     }
-    if (!parsed.aspekPelaksanaan.some((a) => resolveAspekTargetMapel(a) === 'BK')) {
-      parsed.aspekPelaksanaan.push(...DEFAULT_BK_ASPEK_PELAKSANAAN.map((a) => ({ ...a })));
+    if (!Array.isArray(parsed.berkasKepsek)) {
+      parsed.berkasKepsek = [];
       migrated = true;
     }
-    if (!parsed.aspekEvaluasi.some((a) => resolveAspekTargetMapel(a) === 'BK')) {
-      parsed.aspekEvaluasi.push(...DEFAULT_BK_ASPEK_EVALUASI.map((a) => ({ ...a })));
+    if (!Array.isArray(parsed.penilaianKepsek)) {
+      parsed.penilaianKepsek = [];
+      migrated = true;
+    }
+    const needBkMigration =
+      !parsed.aspekPersiapan.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
+      !parsed.aspekPelaksanaan.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
+      !parsed.aspekEvaluasi.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
+      hasLegacyBkTemplate(parsed.aspekPersiapan, parsed.aspekPelaksanaan, parsed.aspekEvaluasi);
+
+    if (needBkMigration) {
+      parsed.aspekPersiapan = syncBkStageList(parsed.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
+      parsed.aspekPelaksanaan = syncBkStageList(parsed.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
+      parsed.aspekEvaluasi = syncBkStageList(parsed.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
       migrated = true;
     }
 
@@ -465,12 +496,33 @@ function saveDb(db: SadigDb): void {
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
 }
 
+function syncBkStageList(list: AspekItem[], defaults: AspekItem[]): AspekItem[] {
+  const obsoleteSet = new Set<string>(OBSOLETE_BK_ASPEK_IDS);
+  const filtered = list.filter((a) => !obsoleteSet.has(a.id));
+  const map = new Map<string, number>();
+  filtered.forEach((a, idx) => map.set(a.id, idx));
+  defaults.forEach((d) => {
+    const existingIdx = map.get(d.id);
+    if (existingIdx !== undefined) {
+      filtered[existingIdx] = { ...d };
+    } else {
+      filtered.push({ ...d });
+    }
+  });
+  return filtered;
+}
+
 function computeTahapSummary(
   nipGuru: string,
   tahap: TahapSupervisi,
   aspekList: AspekItem[],
-  penilaianList: PenilaianItem[]
+  penilaianList: PenilaianItem[],
+  mataPelajaran?: string
 ): TahapSummary {
+  const isBK = isGuruBK(mataPelajaran);
+  const maxScale = isBK ? 5 : 4;
+  const validScores = isBK ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+
   const jumlahAspek = aspekList.length;
   const numericAspeks = aspekList.filter((a) => a.tipePenilaian !== 'teks');
   const textAspeks = aspekList.filter((a) => a.tipePenilaian === 'teks');
@@ -497,14 +549,14 @@ function computeTahapSummary(
       if (entry.teksRefleksi && entry.teksRefleksi.trim().length > 0) {
         terisi++;
       }
-    } else if (entry.skor && [1, 2, 3, 4].includes(Number(entry.skor))) {
+    } else if (entry.skor && validScores.includes(Number(entry.skor))) {
       terisi++;
       numericFilled++;
       totalSkor += Number(entry.skor);
     }
   });
 
-  const skorMaksimal = numericAspeks.length * 4;
+  const skorMaksimal = numericAspeks.length * maxScale;
   const nilai =
     skorMaksimal > 0 && numericFilled > 0
       ? Number(((totalSkor / skorMaksimal) * 100).toFixed(1))
@@ -515,6 +567,8 @@ function computeTahapSummary(
       ? terisi > 0
         ? 'Tuntas (Dialog Refleksi)'
         : 'Belum Diisi'
+      : isBK
+      ? hitungPredikatBK(nilai)
       : hitungPredikat(nilai);
 
   return { jumlahAspek, terisi, totalSkor, skorMaksimal, nilai, predikat, mode };
@@ -522,21 +576,34 @@ function computeTahapSummary(
 
 function buildRekap(db: SadigDb): RekapGuru[] {
   return db.guru.map((g) => {
+    const isBK = isGuruBK(g.mataPelajaran);
     const persiapanList = getAspekForGuru(db.aspekPersiapan, 'Persiapan', g.mataPelajaran);
     const pelaksanaanList = getAspekForGuru(db.aspekPelaksanaan, 'Pelaksanaan', g.mataPelajaran);
     const evaluasiList = getAspekForGuru(db.aspekEvaluasi, 'Evaluasi', g.mataPelajaran);
 
-    const persiapan = computeTahapSummary(g.nip, 'Persiapan', persiapanList, db.penilaian);
-    const pelaksanaan = computeTahapSummary(g.nip, 'Pelaksanaan', pelaksanaanList, db.penilaian);
-    const evaluasi = computeTahapSummary(g.nip, 'Evaluasi', evaluasiList, db.penilaian);
+    const persiapan = computeTahapSummary(g.nip, 'Persiapan', persiapanList, db.penilaian, g.mataPelajaran);
+    const pelaksanaan = computeTahapSummary(g.nip, 'Pelaksanaan', pelaksanaanList, db.penilaian, g.mataPelajaran);
+    const evaluasi = computeTahapSummary(g.nip, 'Evaluasi', evaluasiList, db.penilaian, g.mataPelajaran);
 
-    const availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(
-      (n): n is number => n !== null
-    );
-    const nilaiRata =
-      availableScores.length > 0
-        ? Number((availableScores.reduce((a, b) => a + b, 0) / availableScores.length).toFixed(1))
-        : null;
+    let nilaiRata: number | null = null;
+    if (isBK) {
+      const stagesWithScores = [persiapan, pelaksanaan, evaluasi].filter(
+        (s) => s.skorMaksimal > 0 && s.terisi > 0
+      );
+      if (stagesWithScores.length > 0) {
+        const sumSkor = stagesWithScores.reduce((acc, s) => acc + s.totalSkor, 0);
+        const sumMax = stagesWithScores.reduce((acc, s) => acc + s.skorMaksimal, 0);
+        nilaiRata = sumMax > 0 ? Number(((sumSkor / sumMax) * 100).toFixed(1)) : null;
+      }
+    } else {
+      const availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(
+        (n): n is number => n !== null
+      );
+      nilaiRata =
+        availableScores.length > 0
+          ? Number((availableScores.reduce((a, b) => a + b, 0) / availableScores.length).toFixed(1))
+          : null;
+    }
 
     const sudahLengkap =
       persiapan.terisi > 0 && pelaksanaan.terisi > 0 && evaluasi.terisi > 0;
@@ -548,7 +615,11 @@ function buildRekap(db: SadigDb): RekapGuru[] {
       evaluasi,
       nilaiRata,
       predikatAkhir:
-        availableScores.length > 0 ? hitungPredikat(nilaiRata) : 'Belum Lengkap',
+        nilaiRata !== null
+          ? isBK
+            ? hitungPredikatBK(nilaiRata)
+            : hitungPredikat(nilaiRata)
+          : 'Belum Lengkap',
       sudahLengkap,
     };
   });
@@ -795,7 +866,7 @@ async function startServer() {
       tahap?: TahapSupervisi;
       items?: Array<{
         idAspek: string;
-        skor: 1 | 2 | 3 | 4 | null;
+        skor: 1 | 2 | 3 | 4 | 5 | null;
         teksRefleksi?: string;
         catatan: string;
       }>;
@@ -822,6 +893,9 @@ async function startServer() {
       return;
     }
 
+    const isBK = isGuruBK(guru.mataPelajaran);
+    const validScores = isBK ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+
     const rawAspekList =
       tahap === 'Persiapan'
         ? db.aspekPersiapan
@@ -841,10 +915,10 @@ async function startServer() {
           return;
         }
       } else {
-        if (![1, 2, 3, 4].includes(Number(item.skor))) {
+        if (!validScores.includes(Number(item.skor))) {
           res.status(400).json({
             success: false,
-            message: 'Setiap aspek berbasis skor wajib memiliki nilai 1 sampai 4.',
+            message: `Setiap aspek berbasis skor wajib memiliki nilai 1 sampai ${isBK ? 5 : 4}.`,
           });
           return;
         }
@@ -859,7 +933,7 @@ async function startServer() {
         nipGuru,
         idAspek: item.idAspek,
         tahap,
-        skor: isText ? null : (Number(item.skor) as 1 | 2 | 3 | 4),
+        skor: isText ? null : (Number(item.skor) as 1 | 2 | 3 | 4 | 5),
         teksRefleksi: isText ? item.teksRefleksi?.trim() || '' : undefined,
         catatan: item.catatan?.trim() || '',
         penilai: penilai || guru.supervisor || 'Pengawas Supervisi',
@@ -887,17 +961,11 @@ async function startServer() {
 
   app.post('/api/aspek/seed-bk', (_req, res) => {
     const db = loadDb();
-    const upsertStage = (list: AspekItem[], defaults: AspekItem[]) => {
-      const ids = new Set(list.map((a) => a.id));
-      defaults.forEach((d) => {
-        if (!ids.has(d.id)) list.push({ ...d });
-      });
-    };
-    upsertStage(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
-    upsertStage(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
-    upsertStage(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
+    db.aspekPersiapan = syncBkStageList(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
+    db.aspekPelaksanaan = syncBkStageList(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
+    db.aspekEvaluasi = syncBkStageList(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
     saveDb(db);
-    res.json({ success: true, message: 'Template instrumen BK berhasil dimuat.', data: buildPayload(db) });
+    res.json({ success: true, message: 'Template instrumen BK (21 indikator, skala 1–5) berhasil diperbarui.', data: buildPayload(db) });
   });
 
   app.post('/api/aspek/:tahap', (req, res) => {
@@ -1032,6 +1100,190 @@ async function startServer() {
     res.json({
       success: true,
       message: 'Poin pemeriksaan berkas berhasil dihapus.',
+      data: buildPayload(db),
+    });
+  });
+
+  app.post('/api/kepsek-pkks/aspek/seed', (_req, res) => {
+    const db = loadDb();
+    const list = Array.isArray(db.aspekKepsek) ? [...db.aspekKepsek] : [];
+    const existingIds = new Set(list.map((a) => a.id));
+    for (const def of DEFAULT_ASPEK_KEPSEK) {
+      if (!existingIds.has(def.id)) {
+        list.push({ ...def });
+      }
+    }
+    db.aspekKepsek = list.sort((a, b) => Number(a.orderIndex ?? 0) - Number(b.orderIndex ?? 0));
+    saveDb(db);
+    res.json({
+      success: true,
+      message: 'Template Instrumen PKKS 3 berhasil dimuat.',
+      data: buildPayload(db),
+    });
+  });
+
+  app.post('/api/kepsek-pkks/aspek', (req, res) => {
+    const { id, komponen, noUrut, uraianTugas, kodeBukti, namaBukti, orderIndex } =
+      req.body as Partial<AspekKepsekItem>;
+    if (!uraianTugas?.trim() || !namaBukti?.trim()) {
+      res.status(400).json({
+        success: false,
+        message: 'Uraian tugas dan nama bukti fisik wajib diisi.',
+      });
+      return;
+    }
+    const db = loadDb();
+    if (!Array.isArray(db.aspekKepsek)) {
+      db.aspekKepsek = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+    }
+    if (id) {
+      const idx = db.aspekKepsek.findIndex((a) => a.id === id);
+      if (idx === -1) {
+        res.status(404).json({ success: false, message: 'Butir instrumen PKKS tidak ditemukan.' });
+        return;
+      }
+      db.aspekKepsek[idx] = {
+        id,
+        komponen: komponen?.trim() || db.aspekKepsek[idx].komponen || DEFAULT_PKKS_KOMPONEN,
+        noUrut: Number(noUrut ?? db.aspekKepsek[idx].noUrut ?? 1),
+        uraianTugas: uraianTugas.trim(),
+        kodeBukti: (kodeBukti || db.aspekKepsek[idx].kodeBukti || 'a').trim(),
+        namaBukti: namaBukti.trim(),
+        orderIndex:
+          orderIndex !== undefined && orderIndex !== null
+            ? Number(orderIndex)
+            : Number(db.aspekKepsek[idx].orderIndex ?? idx + 1),
+      };
+    } else {
+      const maxOrder = db.aspekKepsek.reduce(
+        (max, a) => Math.max(max, Number(a.orderIndex ?? 0)),
+        db.aspekKepsek.length
+      );
+      db.aspekKepsek.push({
+        id: `PKKS_${Date.now().toString().slice(-6)}`,
+        komponen: komponen?.trim() || DEFAULT_PKKS_KOMPONEN,
+        noUrut: Math.max(1, Number(noUrut ?? 1)),
+        uraianTugas: uraianTugas.trim(),
+        kodeBukti: (kodeBukti || 'a').trim(),
+        namaBukti: namaBukti.trim(),
+        orderIndex:
+          orderIndex !== undefined && orderIndex !== null ? Number(orderIndex) : maxOrder + 1,
+      });
+    }
+    db.aspekKepsek.sort((a, b) => {
+      if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+      return Number(a.orderIndex ?? 0) - Number(b.orderIndex ?? 0);
+    });
+    saveDb(db);
+    res.json({
+      success: true,
+      message: 'Instrumen PKKS Kepala Sekolah berhasil disimpan.',
+      data: buildPayload(db),
+    });
+  });
+
+  app.delete('/api/kepsek-pkks/aspek/:id', (req, res) => {
+    const id = req.params.id;
+    const db = loadDb();
+    db.aspekKepsek = (db.aspekKepsek || []).filter((a) => a.id !== id);
+    db.berkasKepsek = (db.berkasKepsek || []).filter((b) => b.idAspek !== id);
+    db.penilaianKepsek = (db.penilaianKepsek || []).filter((p) => p.idAspek !== id);
+    saveDb(db);
+    res.json({
+      success: true,
+      message: 'Butir instrumen PKKS berhasil dihapus.',
+      data: buildPayload(db),
+    });
+  });
+
+  app.post('/api/kepsek-pkks/berkas', (req, res) => {
+    const { items } = req.body as {
+      items?: Array<Pick<BerkasKepsekItem, 'idAspek' | 'linkDrive' | 'catatanKepsek'>>;
+    };
+    if (!Array.isArray(items)) {
+      res.status(400).json({ success: false, message: 'Daftar berkas PKKS tidak valid.' });
+      return;
+    }
+    for (const it of items) {
+      const url = (it.linkDrive || '').trim();
+      if (url && !isValidHttpUrl(url)) {
+        res.status(400).json({
+          success: false,
+          message: `Tautan pada bukti ${it.idAspek} harus diawali http:// atau https://.`,
+        });
+        return;
+      }
+    }
+    const db = loadDb();
+    const map = new Map<string, BerkasKepsekItem>();
+    for (const existing of db.berkasKepsek || []) {
+      map.set(existing.idAspek, existing);
+    }
+    const now = new Date().toISOString().slice(0, 10);
+    for (const it of items) {
+      map.set(it.idAspek, {
+        id: it.idAspek,
+        idAspek: it.idAspek,
+        linkDrive: (it.linkDrive || '').trim(),
+        catatanKepsek: (it.catatanKepsek || '').trim(),
+        updatedAt: now,
+      });
+    }
+    db.berkasKepsek = Array.from(map.values());
+    saveDb(db);
+    res.json({
+      success: true,
+      message: 'Berkas bukti PKKS Kepala Sekolah berhasil disimpan.',
+      data: buildPayload(db),
+    });
+  });
+
+  app.post('/api/kepsek-pkks/penilaian', (req, res) => {
+    const { penilai, tanggalPenilaian, items } = req.body as {
+      penilai?: string;
+      tanggalPenilaian?: string;
+      items?: Array<{ idAspek: string; skor: 0 | 1 | 2 | 3 | null; ket: string }>;
+    };
+    if (!Array.isArray(items)) {
+      res.status(400).json({ success: false, message: 'Data penilaian PKKS tidak valid.' });
+      return;
+    }
+    const db = loadDb();
+    const map = new Map<string, PenilaianKepsekItem>();
+    for (const existing of db.penilaianKepsek || []) {
+      map.set(existing.idAspek, existing);
+    }
+    const now = new Date().toISOString().slice(0, 10);
+    const cleanPenilai = (penilai || 'Pengawas Sekolah').trim();
+    const cleanTgl = (tanggalPenilaian || now).trim();
+
+    for (const it of items) {
+      const skorVal =
+        it.skor === null || it.skor === undefined
+          ? null
+          : ([0, 1, 2, 3].includes(Number(it.skor)) ? (Number(it.skor) as 0 | 1 | 2 | 3) : null);
+      if (it.skor !== null && it.skor !== undefined && skorVal === null) {
+        res.status(400).json({
+          success: false,
+          message: `Skor PKKS untuk ${it.idAspek} harus bernilai 0, 1, 2, atau 3.`,
+        });
+        return;
+      }
+      map.set(it.idAspek, {
+        id: it.idAspek,
+        idAspek: it.idAspek,
+        skor: skorVal,
+        ket: (it.ket || '').trim(),
+        penilai: cleanPenilai,
+        tanggalPenilaian: cleanTgl,
+        updatedAt: now,
+      });
+    }
+    db.penilaianKepsek = Array.from(map.values());
+    saveDb(db);
+    res.json({
+      success: true,
+      message: 'Penilaian PKKS Kepala Sekolah berhasil disimpan.',
       data: buildPayload(db),
     });
   });

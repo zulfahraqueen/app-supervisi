@@ -185,48 +185,66 @@
     },
     {
       "id": "BK_P1",
-      "kelompok": "I. ADMINISTRASI PERENCANAAN (PROGRAM)",
-      "aspek": "Asesmen Kebutuhan (Analisis AKPD/AUM)",
-      "kategoriDeskripsi": "Ketersediaan dan kelengkapan dokumen asesmen kebutuhan peserta didik (AKPD/AUM).",
+      "kelompok": "BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM",
+      "aspek": "Keamanan & Kearsipan Data BK",
+      "kategoriDeskripsi": "Mengelola, menyimpan, dan memelihara data konseli secara aman, rapi, serta menjaga kerahasiaan sesuai kode etik.\n\nBukti Fisik:\n• Cumulative Record (CR) / Data Kumulatif\n• Tempat penyimpanan data khusus/terkunci\n• Format Peta Sosial & Biodata Siswa",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
       "orderIndex": 101
     },
     {
       "id": "BK_P2",
-      "kelompok": "I. ADMINISTRASI PERENCANAAN (PROGRAM)",
-      "aspek": "Program Tahunan",
-      "kategoriDeskripsi": "Ketersediaan dan kelengkapan dokumen Program Tahunan layanan BK.",
+      "kelompok": "BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM",
+      "aspek": "Pengembangan Program BK",
+      "kategoriDeskripsi": "Menyusun Program Tahunan/Semesteran BK yang memuat 4 komponen layanan komprehensif.\n\nBukti Fisik:\n• Dokumen Program BK Tahunan/Semesteran\n• Draft awal & Notulensi Rapat Perencanaan",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
       "orderIndex": 102
     },
     {
       "id": "BK_P3",
-      "kelompok": "I. ADMINISTRASI PERENCANAAN (PROGRAM)",
-      "aspek": "Program Semesteran (Promes)",
-      "kategoriDeskripsi": "Ketersediaan dan kelengkapan dokumen Program Semesteran (Promes) layanan BK.",
+      "kelompok": "BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM",
+      "aspek": "Rencana Operasional (Action Plan)",
+      "kategoriDeskripsi": "Menjabarkan program ke dalam rencana operasional dan RPLBK tiap kelas secara terstruktur.\n\nBukti Fisik:\n• Dokumen Action Plan per kelas\n• Kalender Pendidikan / Sekolah\n• Dokumen RPL / RPLBK terperinci",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
       "orderIndex": 103
     },
     {
       "id": "BK_P4",
-      "kelompok": "I. ADMINISTRASI PERENCANAAN (PROGRAM)",
-      "aspek": "Rencana Pelaksanaan Layanan (RPL)",
-      "kategoriDeskripsi": "Ketersediaan dan kelengkapan Rencana Pelaksanaan Layanan (RPL) Bimbingan dan Konseling.",
+      "kelompok": "BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM",
+      "aspek": "Manajemen & Tata Kelola Operasional",
+      "kategoriDeskripsi": "Menetapkan job description, tata kelola sarana/ anggaran, dan pencatatan harian kegiatan konselor.\n\nBukti Fisik:\n• Struktur Organisasi & Job Description\n• Jurnal Harian Konselor / Logbook\n• RAB BK & Inventaris Sarana-Prasarana",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
       "orderIndex": 104
     },
     {
       "id": "BK_P5",
-      "kelompok": "I. ADMINISTRASI PERENCANAAN (PROGRAM)",
-      "aspek": "Silabus/Peta Materi BK",
-      "kategoriDeskripsi": "Ketersediaan dan kelengkapan Silabus atau Peta Materi layanan BK.",
+      "kelompok": "BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA",
+      "aspek": "Pengembangan Instrumen Asesmen",
+      "kategoriDeskripsi": "Mengembangkan instrumen nontes (angket, ITP/ATP, DCM, sosiometri) & memfasilitasi psikotes.\n\nBukti Fisik:\n• Instrumen Nontes (Angket, DCM, Sosiometri)\n• Software/Hardcopy ITP-ATP\n• Berita Acara & Laporan Psikotes",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
       "orderIndex": 105
+    },
+    {
+      "id": "BK_P6",
+      "kelompok": "BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA",
+      "aspek": "Pengolahan & Pemetaan Data",
+      "kategoriDeskripsi": "Menganalisis data hasil tes & nontes untuk memetakan profil kebutuhan siswa individual dan kelompok.\n\nBukti Fisik:\n• Profil/Peta Kebutuhan Siswa (Individu & Kelompok)\n• Laporan Analisis ITP/ATP & DCM",
+      "tipePenilaian": "skor",
+      "targetMapel": "BK",
+      "orderIndex": 106
+    },
+    {
+      "id": "BK_P7",
+      "kelompok": "BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA",
+      "aspek": "Pemanfaatan Hasil Asesmen",
+      "kategoriDeskripsi": "Menggunakan data asesmen untuk menetapkan prioritas program BK, penempatan, dan bimbingan karir.\n\nBukti Fisik:\n• Catatan Konsultasi dengan Stakeholder\n• Rekomendasi Penempatan/Peminatan\n• Catatan Bimbingan Belajar & Karir",
+      "tipePenilaian": "skor",
+      "targetMapel": "BK",
+      "orderIndex": 107
     }
   ],
   "aspekPelaksanaan": [
@@ -296,66 +314,84 @@
     },
     {
       "id": "BK_L1",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Jurnal/Buku Harian Guru BK",
-      "kategoriDeskripsi": "Pencatatan kegiatan layanan harian Guru BK secara tertib dan berkala.",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Pelaksanaan Layanan Dasar",
+      "kategoriDeskripsi": "Melaksanakan Bimbingan Klasikal & Bimbingan Kelompok secara terstruktur dan terevaluasi.\n\nBukti Fisik:\n• RPL Bimbingan Klasikal/Kelompok\n• Materi, Media, & Hasil Evaluasi Layanan\n• Jurnal Keterlaksanaan Bimbingan",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 101
+      "orderIndex": 108
     },
     {
       "id": "BK_L2",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Buku Klasifikasi Masalah",
-      "kategoriDeskripsi": "Pemetaan dan klasifikasi permasalahan peserta didik (pribadi, sosial, belajar, karier).",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Layanan Responsif (Konseling & Krisis)",
+      "kategoriDeskripsi": "Mengkonseling siswa yang membutuhkan bantuan segera/krisis secara individual maupun kelompok.\n\nBukti Fisik:\n• Transkrip & Catatan Konseling Individu/Kelompok\n• Form Evaluasi & Monitoring Konseling",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 102
+      "orderIndex": 109
     },
     {
       "id": "BK_L3",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Dokumentasi Konseling Perorangan",
-      "kategoriDeskripsi": "Kelengkapan catatan dan dokumentasi pelaksanaan layanan konseling perorangan.",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Kunjungan Rumah & Konferensi Kasus",
+      "kategoriDeskripsi": "Merancang, melaksanakan, dan melaporkan Kunjungan Rumah (Home Visit) dan Konferensi Kasus.\n\nBukti Fisik:\n• Surat Tugas & Form Izin Home Visit\n• Laporan Home Visit & Case Conference\n• Notulensi & Daftar Hadir Konferensi Kasus",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 103
+      "orderIndex": 110
     },
     {
       "id": "BK_L4",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Dokumentasi Konseling Kelompok",
-      "kategoriDeskripsi": "Kelengkapan catatan dan dokumentasi pelaksanaan layanan konseling kelompok.",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Alih Tangan Kasus (Referral)",
+      "kategoriDeskripsi": "Melaksanakan prosedur rujukan kepada pihak yang lebih ahli (Psikolog, Dokter, Lembaga Terkait).\n\nBukti Fisik:\n• Surat Rujukan / Referral\n• Form Persetujuan Orang Tua (Informed Consent)\n• Bukti Komunikasi dengan Pihak Luar",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 104
+      "orderIndex": 111
     },
     {
       "id": "BK_L5",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Dokumentasi Bimbingan Klasikal",
-      "kategoriDeskripsi": "Kelengkapan daftar hadir, materi, dan dokumentasi layanan bimbingan klasikal.",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Perencanaan Individual & Karir",
+      "kategoriDeskripsi": "Membantu siswa menyusun tujuan pendidikan, pilihan studi lanjut/PT, dan pengembangan karir.\n\nBukti Fisik:\n• Individual Career Plan / Jurnal Karir Siswa\n• Laporan Konsultasi Studi Lanjut\n• Dokumen Pelatihan Kewirausahaan Siswa",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 105
+      "orderIndex": 112
     },
     {
       "id": "BK_L6",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Catatan Home Visit",
-      "kategoriDeskripsi": "Dokumentasi kunjungan rumah (home visit) beserta tindak lanjut penanganan kasus.",
+      "kelompok": "BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK",
+      "aspek": "Pemanfaatan Media & Teknologi BK",
+      "kategoriDeskripsi": "Mengembangkan dan memanfaatkan media/teknologi informasi dalam pemberian layanan BK.\n\nBukti Fisik:\n• Media BK (Infografis, Poster, Video, Modul)\n• Pemanfaatan SIM-BK / Media Sosial Sekolah",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 106
+      "orderIndex": 113
     },
     {
       "id": "BK_L7",
-      "kelompok": "II. ADMINISTRASI PELAKSANAAN LAYANAN",
-      "aspek": "Buku Referal (Alih Tangan Kasus)",
-      "kategoriDeskripsi": "Pencatatan dan dokumentasi alih tangan kasus (referal) kepada pihak terkait.",
+      "kelompok": "BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM",
+      "aspek": "Kolaborasi Internal Sekolah",
+      "kategoriDeskripsi": "Bekerja sama secara aktif dengan guru mata pelajaran, wali kelas, dan pimpinan sekolah.\n\nBukti Fisik:\n• Catatan Rapat Koordinasi dengan Wali Kelas/Guru\n• Jadwal Kolaborasi Program Remidial/Pengayaan",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 107
+      "orderIndex": 114
+    },
+    {
+      "id": "BK_L8",
+      "kelompok": "BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM",
+      "aspek": "Kemitraan Orang Tua & Masyarakat",
+      "kategoriDeskripsi": "Membangun komunikasi dan kemitraan strategis dengan orang tua serta lembaga/instansi luar.\n\nBukti Fisik:\n• Notulensi Pertemuan / Konsultasi Orang Tua\n• Dokumen MoU / Kerja Sama Eksternal\n• Grup Komunikasi Orang Tua/Masyarakat",
+      "tipePenilaian": "skor",
+      "targetMapel": "BK",
+      "orderIndex": 115
+    },
+    {
+      "id": "BK_L9",
+      "kelompok": "BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM",
+      "aspek": "Integrasi Program Kokurikuler",
+      "kategoriDeskripsi": "Merancang program kokurikuler berbasis pengembangan karakter, etika, dan kepemimpinan.\n\nBukti Fisik:\n• Dokumen Rencana Kegiatan Kokurikuler\n• Laporan Evaluasi Keterampilan Sosial & Karakter",
+      "tipePenilaian": "skor",
+      "targetMapel": "BK",
+      "orderIndex": 116
     }
   ],
   "aspekEvaluasi": [
@@ -409,66 +445,48 @@
     },
     {
       "id": "BK_E1",
-      "kelompok": "III. ADMINISTRASI EVALUASI & TINDAK LANJUT",
-      "aspek": "Evaluasi Proses",
-      "kategoriDeskripsi": "Pelaksanaan dan dokumentasi evaluasi proses layanan bimbingan dan konseling.",
+      "kelompok": "BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL",
+      "aspek": "Evaluasi Program BK",
+      "kategoriDeskripsi": "Mengevaluasi efektivitas proses dan hasil pelaksanaan program BK secara periodik.\n\nBukti Fisik:\n• Instrumen & Laporan Evaluasi Program\n• Data Hasil Analisis & Refleksi Diri Konselor",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 101
+      "orderIndex": 117
     },
     {
       "id": "BK_E2",
-      "kelompok": "III. ADMINISTRASI EVALUASI & TINDAK LANJUT",
-      "aspek": "Evaluasi Hasil (Laiseg, Laijapen, Laijapang)",
-      "kategoriDeskripsi": "Pelaksanaan penilaian segera (Laiseg), jangka pendek (Laijapen), dan jangka panjang (Laijapang).",
+      "kelompok": "BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL",
+      "aspek": "Pelaporan & Akuntabilitas",
+      "kategoriDeskripsi": "Mempertanggungjawabkan ketercapaian program BK secara tertulis dan lisan kepada stakeholder.\n\nBukti Fisik:\n• Laporan Tahunan / Semesteran BK\n• Bukti Presentasi Laporan ke Kepala Sekolah",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 102
+      "orderIndex": 118
     },
     {
       "id": "BK_E3",
-      "kelompok": "III. ADMINISTRASI EVALUASI & TINDAK LANJUT",
-      "aspek": "Laporan Bulanan/Semesteran",
-      "kategoriDeskripsi": "Penyusunan laporan pelaksanaan program BK secara bulanan dan semesteran.",
+      "kelompok": "BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL",
+      "aspek": "Supervisi Latihan Profesional (Jika Ada)",
+      "kategoriDeskripsi": "Membimbing, memonitor, dan menilai mahasiswa calon konselor / Praktik PPL.\n\nBukti Fisik:\n• Jurnal Supervisi Mahasiswa PLP\n• Lembar Penilaian & Catatan Bimbingan",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 103
+      "orderIndex": 119
     },
     {
       "id": "BK_E4",
-      "kelompok": "III. ADMINISTRASI EVALUASI & TINDAK LANJUT",
-      "aspek": "Analisis Tindak Lanjut",
-      "kategoriDeskripsi": "Analisis hasil evaluasi layanan dan penyusunan rencana tindak lanjut perbaikan.",
+      "kelompok": "BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL",
+      "aspek": "Aktivitas Organisasi Profesi BK",
+      "kategoriDeskripsi": "Aktif dalam organisasi MGBK/ABKIN dan berpartisipasi dalam kegiatan pengembangan profesi.\n\nBukti Fisik:\n• KTA ABKIN / MGBK & Bukti Iuran\n• SK Pengurus / Sertifikat Kegiatan MGBK",
       "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 104
+      "orderIndex": 120
     },
     {
       "id": "BK_E5",
-      "kelompok": "IV. SARANA PRASARANA PENUNJANG",
-      "aspek": "Ruang Konseling (Privat)",
-      "kategoriDeskripsi": "Kondisi fasilitas: Layak / Tidak (isikan kelayakan dan kondisi ruang konseling privat).",
-      "tipePenilaian": "teks",
+      "kelompok": "BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL",
+      "aspek": "Pengembangan Diri & Karya Ilmiah",
+      "kategoriDeskripsi": "Mengikuti Diklat/Seminar, studi lanjut, serta melakukan PTBK atau publikasi karya ilmiah.\n\nBukti Fisik:\n• Sertifikat Diklat / Seminar / Webinar\n• Proposal / Laporan PTBK\n• Artikel Jurnal / Prosiding",
+      "tipePenilaian": "skor",
       "targetMapel": "BK",
-      "orderIndex": 105
-    },
-    {
-      "id": "BK_E6",
-      "kelompok": "IV. SARANA PRASARANA PENUNJANG",
-      "aspek": "Kotak Masalah / Papan Bimbingan",
-      "kategoriDeskripsi": "Kondisi fasilitas: Ada / Tidak (isikan ketersediaan kotak masalah atau papan bimbingan).",
-      "tipePenilaian": "teks",
-      "targetMapel": "BK",
-      "orderIndex": 106
-    },
-    {
-      "id": "BK_E7",
-      "kelompok": "IV. SARANA PRASARANA PENUNJANG",
-      "aspek": "Lemari Arsip (Terkunci/Rahasia)",
-      "kategoriDeskripsi": "Kondisi fasilitas: Ada / Tidak (isikan ketersediaan lemari arsip terkunci untuk kerahasiaan data).",
-      "tipePenilaian": "teks",
-      "targetMapel": "BK",
-      "orderIndex": 107
+      "orderIndex": 121
     }
   ],
   "penilaian": [

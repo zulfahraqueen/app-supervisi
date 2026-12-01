@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Printer, Filter } from 'lucide-react';
 import type { AppDatabasePayload, UserAccount } from '../types';
+import { isGuruBK } from '../types';
 import { KopSurat } from './SchoolCrest';
 import { exportRekapPdf } from '../utils/pdfExport';
 
@@ -198,11 +199,21 @@ export function RekapHasilView({ data, user }: RekapHasilViewProps) {
           </table>
         </div>
 
-        <div className="border border-black p-2.5 mt-4 bg-slate-50 text-xs">
-          <strong>Keterangan Rentang Nilai Kurikulum Merdeka:</strong>{' '}
-          <span className="font-mono-tabular">
-            86–100% = Amat Baik | 71–85% = Baik | 56–70% = Cukup | ≤ 55% = Kurang
-          </span>
+        <div className="border border-black p-2.5 mt-4 bg-slate-50 text-xs space-y-1">
+          <div>
+            <strong>Keterangan Rentang Nilai Kurikulum Merdeka:</strong>{' '}
+            <span className="font-mono-tabular">
+              86–100% = Amat Baik | 71–85% = Baik | 56–70% = Cukup | ≤ 55% = Kurang
+            </span>
+          </div>
+          {filtered.some((r) => isGuruBK(r.guru.mataPelajaran)) && (
+            <div>
+              <strong>Khusus Guru BK (Skala 1–5, Maks 105):</strong>{' '}
+              <span className="font-mono-tabular">
+                91–100 = A (Sangat Baik) | 76–90 = B (Baik) | 61–75 = C (Cukup) | &lt; 60 = D (Kurang)
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 gap-8 text-center text-xs mt-8">

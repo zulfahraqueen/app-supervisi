@@ -8,8 +8,11 @@ import {
   AlertTriangle,
   Lock,
   ArrowUpRight,
+  Award,
+  Upload,
 } from 'lucide-react';
 import type { AppDatabasePayload, RekapGuru, UserAccount } from '../types';
+import { DEFAULT_PKKS_KOMPONEN, computePkksSummary, getAspekKepsekList } from '../types';
 
 interface DashboardViewProps {
   user: UserAccount;
@@ -54,6 +57,15 @@ export function DashboardView({ user, data, onNavigate }: DashboardViewProps) {
     mapel,
     avg: Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(1)),
   }));
+
+  const isPkksActor = user.role === 'Kepala Sekolah' || user.role === 'Pengawas Sekolah';
+  const aspekKepsekList = getAspekKepsekList(data.aspekKepsek);
+  const berkasKepsekMap = new Set(
+    (data.berkasKepsek || []).filter((b) => Boolean(b.linkDrive?.trim())).map((b) => b.idAspek)
+  );
+  const teruploadCount = aspekKepsekList.filter((a) => berkasKepsekMap.has(a.id)).length;
+  const pkksSummary = computePkksSummary(aspekKepsekList, data.penilaianKepsek || []);
+  const pkksKomponen = aspekKepsekList[0]?.komponen || DEFAULT_PKKS_KOMPONEN;
 
   return (
     <div className="space-y-6">
@@ -241,6 +253,72 @@ export function DashboardView({ user, data, onNavigate }: DashboardViewProps) {
           )}
         </div>
       </div>
+
+      {/* PKKS Summary Banner for Kepala Sekolah & Pengawas Sekolah */}
+      {isPkksActor && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+              <Award className="w-4 h-4" />
+              <span>Penilaian Kinerja Kepala Sekolah (PKKS)</span>
+            </div>
+            <h3 className="text-base font-bold text-slate-900">{pkksKomponen}</h3>
+            <p className="text-xs text-slate-500">
+              {user.role === 'Kepala Sekolah'
+                ? 'Unggah tautan dokumen bukti per butir instrumen agar dapat diperiksa dan dinilai oleh Pengawas Sekolah.'
+                : 'Tinjau dokumen bukti yang diunggah Kepala Sekolah sebelum memberikan skor 0–3 pada instrumen PKKS.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 shrink-0">
+            <div className="flex items-center gap-5 px-4 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <div>
+                <div className="text-slate-500">Bukti Terunggah</div>
+                <div className="font-bold font-mono-tabular text-slate-900 text-sm">
+                  {teruploadCount} / {pkksSummary.jumlahBukti}
+                </div>
+              </div>
+              <div className="h-7 w-px bg-slate-200" />
+              <div>
+                <div className="text-slate-500">Butir Dinilai</div>
+                <div className="font-bold font-mono-tabular text-slate-900 text-sm">
+                  {pkksSummary.terisi} / {pkksSummary.jumlahBukti}
+                </div>
+              </div>
+              <div className="h-7 w-px bg-slate-200" />
+              <div>
+                <div className="text-slate-500">Nilai Akhir</div>
+                <div className="font-bold font-mono-tabular text-emerald-700 text-sm">
+                  {pkksSummary.nilai !== null
+                    ? `${pkksSummary.nilai} (${pkksSummary.predikat})`
+                    : '-'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onNavigate(
+                  user.role === 'Kepala Sekolah' ? 'uploadBerkasKepsek' : 'penilaianKepsek'
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              {user.role === 'Kepala Sekolah' ? (
+                <>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload Berkas PKKS</span>
+                </>
+              ) : (
+                <>
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Nilai Kepala Sekolah</span>
+                </>
+              )}
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Monitoring Status Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">

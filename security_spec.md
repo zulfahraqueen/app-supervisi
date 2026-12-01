@@ -8,6 +8,7 @@
 5. **Teacher Drive Upload Isolation:** A teacher updating `/guru/{guruId}` (matched by `guruEmail == request.auth.token.email`) may ONLY modify `['linkDriveBerkas', 'statusBerkas', 'kelengkapanBerkas', 'updatedAt']`, and cannot self-approve (`incoming().statusBerkas == 'Belum Dicek'`, `incoming().kelengkapanBerkas == 'Belum Ada'`).
 6. **Temporal & Ownership Integrity:** Every document enforces `createdAt == request.time` on create, `updatedAt == request.time` on create/update, and immutable `ownerUid` and `createdAt` on update.
 7. **Strict String & ID Bounds:** All document IDs match `^[a-zA-Z0-9_\\-]+$` (max 128 chars), and every string property has explicit `.size()` bounds.
+8. **PKKS Role Isolation:** `/aspekKepsek` is editable only by `Admin`; `/berkasKepsek` links (`^https?://.*` or empty) are writable only by `Kepala Sekolah` or `Admin`; `/penilaianKepsek` scores (`0..3` integer or `null`) and notes are writable only by `Pengawas Sekolah` or `Admin`.
 
 ## 2. The "Dirty Dozen" Attack Payloads (All Must Return PERMISSION_DENIED)
 1. **Unauthenticated Read/Write:** Attempt `getDoc(/guru/G001)` or `setDoc(/guru/G999)` with `auth == null`. -> **DENIED**.

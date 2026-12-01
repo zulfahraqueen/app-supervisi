@@ -20,6 +20,7 @@ import {
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
   GuruRecord,
   PengaturanSekolah,
   PoinBerkasItem,
@@ -33,21 +34,28 @@ import {
   DEFAULT_BK_ASPEK_EVALUASI,
   DEFAULT_BK_ASPEK_PELAKSANAAN,
   DEFAULT_BK_ASPEK_PERSIAPAN,
+  DEFAULT_PKKS_KOMPONEN,
   DEFAULT_POIN_BERKAS,
+  getAspekKepsekList,
+  groupAspekKepsek,
+  hasLegacyBkTemplate,
   resolveAspekTargetMapel,
 } from '../types';
 import { PemdaCrestSvg, TutWuriCrestSvg } from './SchoolCrest';
 import {
   bulkImportGuruClient,
   deleteAspekClient,
+  deleteAspekKepsekClient,
   deleteDirectoryUserClient,
   deleteGuruClient,
   deletePoinBerkasClient,
   saveAspekClient,
+  saveAspekKepsekClient,
   saveDirectoryUserClient,
   saveGuruClient,
   savePengaturanClient,
   savePoinBerkasClient,
+  seedAspekKepsekClient,
   seedBkTemplateClient,
 } from '../services/sadigClient';
 import {
@@ -59,7 +67,7 @@ import {
 import fixedKodeGs from '../../gas/Kode.gs?raw';
 
 interface AdminMasterProps {
-  section: 'guru' | 'aspek' | 'poinBerkas' | 'users' | 'settings';
+  section: 'guru' | 'aspek' | 'poinBerkas' | 'instrumenKepsek' | 'users' | 'settings';
   data: AppDatabasePayload;
   ownerUid: string;
   onActionSuccess: (updated: AppDatabasePayload | null, message: string) => Promise<void>;
@@ -87,6 +95,10 @@ export function AdminMasterViews({
   // === POIN PERIKSA BERKAS STATE ===
   const [poinModal, setPoinModal] = useState(false);
   const [poinForm, setPoinForm] = useState<Partial<PoinBerkasItem>>({});
+
+  // === INSTRUMEN KEPSEK (PKKS) STATE ===
+  const [kepsekModal, setKepsekModal] = useState(false);
+  const [kepsekForm, setKepsekForm] = useState<Partial<AspekKepsekItem>>({});
 
   // === USERS STATE ===
   const [userModal, setUserModal] = useState(false);
@@ -219,6 +231,12 @@ export function AdminMasterViews({
     data.aspekPelaksanaan.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
     data.aspekEvaluasi.some((a) => resolveAspekTargetMapel(a) === 'BK');
 
+  const legacyBkDetected = hasLegacyBkTemplate(
+    data.aspekPersiapan,
+    data.aspekPelaksanaan,
+    data.aspekEvaluasi
+  );
+
   const filteredAspekList = activeAspekList.filter(
     (a) => resolveAspekTargetMapel(a) === aspekMapelFilter
   );
@@ -245,10 +263,10 @@ export function AdminMasterViews({
       const defaultKelompok =
         aspekMapelFilter === 'BK'
           ? aspekTab === 'Persiapan'
-            ? 'I. ADMINISTRASI PERENCANAAN (PROGRAM)'
+            ? 'BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM'
             : aspekTab === 'Pelaksanaan'
-            ? 'II. ADMINISTRASI PELAKSANAAN LAYANAN'
-            : 'III. ADMINISTRASI EVALUASI & TINDAK LANJUT'
+            ? 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK'
+            : 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL'
           : displayAspekList[0]?.kelompok || 'I. IDENTITAS & PERENCANAAN';
       const defaultTipe: TipePenilaianAspek =
         aspekMapelFilter === 'BK' ? 'skor' : aspekTab === 'Evaluasi' ? 'teks' : 'skor';
@@ -355,6 +373,90 @@ export function AdminMasterViews({
       await onActionSuccess(updated, 'Poin pemeriksaan berkas berhasil dihapus.');
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Gagal menghapus poin pemeriksaan berkas.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // --- INSTRUMEN KEPSEK (PKKS) HANDLERS ---
+  const aspekKepsekList = getAspekKepsekList(data.aspekKepsek);
+  const aspekKepsekGroups = groupAspekKepsek(aspekKepsekList);
+
+  function openKepsekModal(
+    item?: AspekKepsekItem,
+    presetGroup?: { komponen: string; noUrut: number; uraianTugas: string; nextKode: string }
+  ) {
+    if (item) {
+      setKepsekForm({ ...item });
+    } else if (presetGroup) {
+      const nextOrder =
+        aspekKepsekList.reduce((m, a) => Math.max(m, Number(a.orderIndex ?? 0)), 0) + 1;
+      setKepsekForm({
+        komponen: presetGroup.komponen || DEFAULT_PKKS_KOMPONEN,
+        noUrut: presetGroup.noUrut,
+        uraianTugas: presetGroup.uraianTugas,
+        kodeBukti: presetGroup.nextKode,
+        namaBukti: '',
+        orderIndex: nextOrder,
+      });
+    } else {
+      const nextNo =
+        aspekKepsekList.reduce((m, a) => Math.max(m, Number(a.noUrut ?? 0)), 0) + 1;
+      const nextOrder =
+        aspekKepsekList.reduce((m, a) => Math.max(m, Number(a.orderIndex ?? 0)), 0) + 1;
+      setKepsekForm({
+        komponen: aspekKepsekList[0]?.komponen || DEFAULT_PKKS_KOMPONEN,
+        noUrut: Math.max(1, nextNo),
+        uraianTugas: '',
+        kodeBukti: 'a',
+        namaBukti: '',
+        orderIndex: nextOrder,
+      });
+    }
+    setKepsekModal(true);
+  }
+
+  async function submitKepsekAspek(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const updated = await saveAspekKepsekClient(kepsekForm, aspekKepsekList, ownerUid);
+      setKepsekModal(false);
+      await onActionSuccess(
+        updated,
+        kepsekForm.id
+          ? 'Butir instrumen PKKS Kepala Sekolah berhasil diperbarui.'
+          : 'Butir instrumen PKKS Kepala Sekolah berhasil ditambahkan.'
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal menyimpan instrumen Kepala Sekolah.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeKepsekAspek(id: string) {
+    setBusy(true);
+    try {
+      const updated = await deleteAspekKepsekClient(id, ownerUid);
+      await onActionSuccess(updated, 'Butir instrumen PKKS Kepala Sekolah berhasil dihapus.');
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal menghapus instrumen Kepala Sekolah.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSeedKepsekTemplate() {
+    setBusy(true);
+    try {
+      const updated = await seedAspekKepsekClient(ownerUid);
+      await onActionSuccess(
+        updated,
+        'Template standar Komponen 3 PKKS Kepala Sekolah berhasil dimuat.'
+      );
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Gagal memuat template PKKS Kepala Sekolah.');
     } finally {
       setBusy(false);
     }
@@ -843,11 +945,22 @@ export function AdminMasterViews({
             </div>
           </div>
 
-          {aspekMapelFilter === 'BK' && !hasDbBkAspects && (
+          {aspekMapelFilter === 'BK' && (!hasDbBkAspects || legacyBkDetected) && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-emerald-900">
-                <strong>Template Instrumen Administrasi BK Aktif Otomatis.</strong> Untuk mengubah
-                atau menambah indikator BK secara permanen di database, klik tombol di samping.
+                {legacyBkDetected ? (
+                  <>
+                    <strong>Template Instrumen BK Versi Lama Terdeteksi di Database.</strong>{' '}
+                    Perbarui database agar menampilkan 21 indikator terbaru (Bagian I–V, Skala 1–5
+                    sesuai format instrumen BK).
+                  </>
+                ) : (
+                  <>
+                    <strong>Template Instrumen Administrasi BK Aktif Otomatis.</strong> Untuk
+                    mengubah atau menambah indikator BK secara permanen di database, klik tombol di
+                    samping.
+                  </>
+                )}
               </div>
               <button
                 type="button"
@@ -856,7 +969,13 @@ export function AdminMasterViews({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{busy ? 'Memuat...' : 'Simpan Template BK ke Database'}</span>
+                <span>
+                  {busy
+                    ? 'Memuat...'
+                    : legacyBkDetected
+                    ? 'Perbarui Template BK (21 Indikator 1–5)'
+                    : 'Simpan Template BK ke Database'}
+                </span>
               </button>
             </div>
           )}
@@ -887,16 +1006,20 @@ export function AdminMasterViews({
                         {a.kelompok}
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{a.aspek}</td>
-                      <td className="py-3 px-4 text-xs text-slate-600">{a.kategoriDeskripsi}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-pre-line">
+                        {a.kategoriDeskripsi}
+                      </td>
                       <td className="py-3 px-4 text-xs font-semibold">
                         {isText ? (
                           <span className="text-sky-700">
                             {aspekMapelFilter === 'BK'
-                              ? 'Kondisi Fasilitas (Layak/Ada)'
+                              ? 'Manual Teks (Catatan Khusus)'
                               : 'Manual Teks (Dialog Refleksi)'}
                           </span>
                         ) : (
-                          <span className="text-slate-700">Skala Skor (1–4)</span>
+                          <span className="text-slate-700">
+                            {aspekMapelFilter === 'BK' ? 'Skala Skor (1–5)' : 'Skala Skor (1–4)'}
+                          </span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right">
@@ -1016,7 +1139,11 @@ export function AdminMasterViews({
                     }
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   >
-                    <option value="skor">Skala Skor (1–4)</option>
+                    <option value="skor">
+                      {(aspekForm.targetMapel || aspekMapelFilter) === 'BK'
+                        ? 'Skala Skor (1–5)'
+                        : 'Skala Skor (1–4)'}
+                    </option>
                     <option value="teks">
                       Manual Teks (Kondisi Fasilitas / Dialog Refleksi)
                     </option>
@@ -1203,6 +1330,280 @@ export function AdminMasterViews({
                     className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
                   >
                     {busy ? 'Menyimpan...' : 'Simpan Poin'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (section === 'instrumenKepsek') {
+    const existingUraianOptions = Array.from(
+      new Set(aspekKepsekList.map((a) => a.uraianTugas).filter(Boolean))
+    );
+    const activeKomponenLabel = aspekKepsekList[0]?.komponen || DEFAULT_PKKS_KOMPONEN;
+
+    return (
+      <div className="space-y-6">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Instrumen Penilaian Kinerja Kepala Sekolah (PKKS)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Atur aspek Uraian Tugas dan Bukti Teridentifikasi ({activeKomponenLabel}) untuk diunggah Kepala Sekolah dan dinilai Pengawas Sekolah.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleSeedKepsekTemplate}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Muat Template PKKS 3</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openKepsekModal()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Butir Bukti</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3 bg-emerald-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-bold text-emerald-900">{activeKomponenLabel}</div>
+            <div className="text-xs text-slate-600 font-mono-tabular">
+              {aspekKepsekGroups.length} Uraian Tugas · {aspekKepsekList.length} Butir Bukti · Skor Maksimal{' '}
+              {aspekKepsekList.length * 3}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-4 w-14 text-center">No</th>
+                  <th className="py-3 px-4 min-w-[240px]">Uraian Tugas</th>
+                  <th className="py-3 px-3 w-16 text-center">Kode</th>
+                  <th className="py-3 px-4">Bukti yang Teridentifikasi</th>
+                  <th className="py-3 px-3 w-20 text-center">Urutan</th>
+                  <th className="py-3 px-4 w-36 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-sm">
+                {aspekKepsekGroups.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 px-4 text-center text-slate-500">
+                      Belum ada butir instrumen Kepala Sekolah. Klik &ldquo;Muat Template PKKS 3&rdquo; atau &ldquo;Tambah Butir Bukti&rdquo;.
+                    </td>
+                  </tr>
+                ) : (
+                  aspekKepsekGroups.map((group) =>
+                    group.items.map((item, idx) => {
+                      const nextChar = String.fromCharCode(97 + group.items.length);
+                      return (
+                        <tr key={item.id} className="hover:bg-slate-50/70 align-top">
+                          {idx === 0 && (
+                            <td
+                              rowSpan={group.items.length}
+                              className="py-3 px-4 text-center font-mono-tabular font-bold text-slate-800 border-r border-slate-100 bg-slate-50/40"
+                            >
+                              {group.noUrut}
+                            </td>
+                          )}
+                          {idx === 0 && (
+                            <td
+                              rowSpan={group.items.length}
+                              className="py-3 px-4 border-r border-slate-100 bg-slate-50/40"
+                            >
+                              <div className="font-semibold text-slate-900 leading-relaxed">
+                                {group.uraianTugas}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openKepsekModal(undefined, {
+                                    komponen: group.komponen,
+                                    noUrut: group.noUrut,
+                                    uraianTugas: group.uraianTugas,
+                                    nextKode: nextChar,
+                                  })
+                                }
+                                className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Tambah Bukti ({nextChar})</span>
+                              </button>
+                            </td>
+                          )}
+                          <td className="py-3 px-3 text-center font-mono-tabular font-semibold text-slate-700">
+                            {item.kodeBukti}
+                          </td>
+                          <td className="py-3 px-4 text-slate-800">{item.namaBukti}</td>
+                          <td className="py-3 px-3 text-center font-mono-tabular text-xs text-slate-500">
+                            {item.orderIndex ?? '-'}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openKepsekModal(item)}
+                                aria-label={`Edit ${item.namaBukti}`}
+                                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => removeKepsekAspek(item.id)}
+                                aria-label={`Hapus ${item.namaBukti}`}
+                                className="p-1.5 rounded-lg border border-slate-200 text-red-600 hover:bg-red-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {kepsekModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+            <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-4">
+                <h4 className="text-base font-bold text-slate-900">
+                  {kepsekForm.id ? 'Edit Butir Instrumen PKKS' : 'Tambah Butir Instrumen PKKS'}
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => setKepsekModal(false)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <form onSubmit={submitKepsekAspek} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Judul Komponen PKKS
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={kepsekForm.komponen || ''}
+                    onChange={(e) => setKepsekForm({ ...kepsekForm, komponen: e.target.value })}
+                    placeholder={DEFAULT_PKKS_KOMPONEN}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      No. Uraian Tugas
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={kepsekForm.noUrut ?? 1}
+                      onChange={(e) =>
+                        setKepsekForm({ ...kepsekForm, noUrut: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kode Bukti (a, b, c...)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={8}
+                      value={kepsekForm.kodeBukti || ''}
+                      onChange={(e) => setKepsekForm({ ...kepsekForm, kodeBukti: e.target.value })}
+                      placeholder="a"
+                      className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Urutan Tampil
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={kepsekForm.orderIndex ?? 1}
+                      onChange={(e) =>
+                        setKepsekForm({ ...kepsekForm, orderIndex: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Uraian Tugas
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    list="pkks-uraian-options"
+                    value={kepsekForm.uraianTugas || ''}
+                    onChange={(e) => setKepsekForm({ ...kepsekForm, uraianTugas: e.target.value })}
+                    placeholder="Contoh: Merencanakan program supervisi guru dan tenaga kependidikan"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                  <datalist id="pkks-uraian-options">
+                    {existingUraianOptions.map((u) => (
+                      <option key={u} value={u} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Bukti yang Teridentifikasi
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={kepsekForm.namaBukti || ''}
+                    onChange={(e) => setKepsekForm({ ...kepsekForm, namaBukti: e.target.value })}
+                    placeholder="Contoh: SK Supervisor / Jadwal supervisi guru"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setKepsekModal(false)}
+                    className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {busy ? 'Menyimpan...' : 'Simpan Instrumen'}
                   </button>
                 </div>
               </form>

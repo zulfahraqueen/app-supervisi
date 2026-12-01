@@ -16,11 +16,14 @@ import { ADMIN_BOOTSTRAP_EMAIL, db, handleFirestoreError, OperationType } from '
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   CatatanTahap,
   GuruRecord,
   KelengkapanBerkas,
   PengaturanSekolah,
   PenilaianItem,
+  PenilaianKepsekItem,
   PoinBerkasItem,
   RekapGuru,
   StatusBerkas,
@@ -33,12 +36,18 @@ import type {
   UserRole,
 } from '../types';
 import {
+  DEFAULT_ASPEK_KEPSEK,
   DEFAULT_BK_ASPEK_EVALUASI,
   DEFAULT_BK_ASPEK_PELAKSANAAN,
   DEFAULT_BK_ASPEK_PERSIAPAN,
+  DEFAULT_PKKS_KOMPONEN,
   DEFAULT_POIN_BERKAS,
+  OBSOLETE_BK_ASPEK_IDS,
   getAspekForGuru,
   hitungPredikat,
+  hitungPredikatBK,
+  isGuruBK,
+  isValidHttpUrl,
   resolveAspekTargetMapel,
 } from '../types';
 
@@ -438,6 +447,9 @@ export function createDefaultSeedData() {
   };
 
   const poinBerkas: PoinBerkasItem[] = DEFAULT_POIN_BERKAS.map((p) => ({ ...p }));
+  const aspekKepsek: AspekKepsekItem[] = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+  const berkasKepsek: BerkasKepsekItem[] = [];
+  const penilaianKepsek: PenilaianKepsekItem[] = [];
 
   return {
     users,
@@ -449,6 +461,9 @@ export function createDefaultSeedData() {
     penilaian,
     catatanTahap,
     pengaturan,
+    aspekKepsek,
+    berkasKepsek,
+    penilaianKepsek,
   };
 }
 
@@ -456,8 +471,15 @@ export function computeTahapSummary(
   nipGuru: string,
   tahap: TahapSupervisi,
   aspekList: AspekItem[],
-  penilaianList: PenilaianItem[]
+  penilaianList: PenilaianItem[],
+  mataPelajaran?: string
 ): TahapSummary {
+  const isBK =
+    isGuruBK(mataPelajaran) ||
+    (aspekList.length > 0 && aspekList.every((a) => resolveAspekTargetMapel(a) === 'BK'));
+  const maxScale = isBK ? 5 : 4;
+  const validScores = isBK ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+
   const jumlahAspek = aspekList.length;
   const numericAspeks = aspekList.filter((a) => a.tipePenilaian !== 'teks');
   const textAspeks = aspekList.filter((a) => a.tipePenilaian === 'teks');
@@ -484,14 +506,14 @@ export function computeTahapSummary(
       if (entry.teksRefleksi && entry.teksRefleksi.trim().length > 0) {
         terisi++;
       }
-    } else if (entry.skor && [1, 2, 3, 4].includes(Number(entry.skor))) {
+    } else if (entry.skor && validScores.includes(Number(entry.skor))) {
       terisi++;
       numericFilled++;
       totalSkor += Number(entry.skor);
     }
   });
 
-  const skorMaksimal = numericAspeks.length * 4;
+  const skorMaksimal = numericAspeks.length * maxScale;
   const nilai =
     skorMaksimal > 0 && numericFilled > 0
       ? Number(((totalSkor / skorMaksimal) * 100).toFixed(1))
@@ -502,6 +524,8 @@ export function computeTahapSummary(
       ? terisi > 0
         ? 'Tuntas (Dialog Refleksi)'
         : 'Belum Diisi'
+      : isBK
+      ? hitungPredikatBK(nilai)
       : hitungPredikat(nilai);
 
   return { jumlahAspek, terisi, totalSkor, skorMaksimal, nilai, predikat, mode };
@@ -515,21 +539,52 @@ export function buildRekap(
   penilaian: PenilaianItem[]
 ): RekapGuru[] {
   return guru.map((g) => {
+    const isBK = isGuruBK(g.mataPelajaran);
     const persiapanList = getAspekForGuru(aspekPersiapan, 'Persiapan', g.mataPelajaran);
     const pelaksanaanList = getAspekForGuru(aspekPelaksanaan, 'Pelaksanaan', g.mataPelajaran);
     const evaluasiList = getAspekForGuru(aspekEvaluasi, 'Evaluasi', g.mataPelajaran);
 
-    const persiapan = computeTahapSummary(g.nip, 'Persiapan', persiapanList, penilaian);
-    const pelaksanaan = computeTahapSummary(g.nip, 'Pelaksanaan', pelaksanaanList, penilaian);
-    const evaluasi = computeTahapSummary(g.nip, 'Evaluasi', evaluasiList, penilaian);
-
-    const availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(
-      (n): n is number => n !== null
+    const persiapan = computeTahapSummary(
+      g.nip,
+      'Persiapan',
+      persiapanList,
+      penilaian,
+      g.mataPelajaran
     );
-    const nilaiRata =
-      availableScores.length > 0
-        ? Number((availableScores.reduce((a, b) => a + b, 0) / availableScores.length).toFixed(1))
-        : null;
+    const pelaksanaan = computeTahapSummary(
+      g.nip,
+      'Pelaksanaan',
+      pelaksanaanList,
+      penilaian,
+      g.mataPelajaran
+    );
+    const evaluasi = computeTahapSummary(
+      g.nip,
+      'Evaluasi',
+      evaluasiList,
+      penilaian,
+      g.mataPelajaran
+    );
+
+    let nilaiRata: number | null = null;
+    if (isBK) {
+      const filledStages = [persiapan, pelaksanaan, evaluasi].filter(
+        (s) => s.nilai !== null && s.skorMaksimal > 0
+      );
+      if (filledStages.length > 0) {
+        const sumSkor = filledStages.reduce((acc, s) => acc + s.totalSkor, 0);
+        const sumMax = filledStages.reduce((acc, s) => acc + s.skorMaksimal, 0);
+        nilaiRata = sumMax > 0 ? Number(((sumSkor / sumMax) * 100).toFixed(1)) : null;
+      }
+    } else {
+      const availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(
+        (n): n is number => n !== null
+      );
+      nilaiRata =
+        availableScores.length > 0
+          ? Number((availableScores.reduce((a, b) => a + b, 0) / availableScores.length).toFixed(1))
+          : null;
+    }
 
     const sudahLengkap =
       persiapan.terisi > 0 && pelaksanaan.terisi > 0 && evaluasi.terisi > 0;
@@ -540,7 +595,12 @@ export function buildRekap(
       pelaksanaan,
       evaluasi,
       nilaiRata,
-      predikatAkhir: availableScores.length > 0 ? hitungPredikat(nilaiRata) : 'Belum Lengkap',
+      predikatAkhir:
+        nilaiRata !== null
+          ? isBK
+            ? hitungPredikatBK(nilaiRata)
+            : hitungPredikat(nilaiRata)
+          : 'Belum Lengkap',
       sudahLengkap,
     };
   });
@@ -723,6 +783,23 @@ export async function ensureInitialSeed(
     });
   });
 
+  seed.aspekKepsek.forEach((a, idx) => {
+    const id = sanitizeId(a.id, 64);
+    batch1.set(doc(db, 'aspekKepsek', id), {
+      id,
+      komponen: trunc(a.komponen || DEFAULT_PKKS_KOMPONEN, 250),
+      noUrut: Number(a.noUrut ?? 1),
+      uraianTugas: trunc(a.uraianTugas, 300),
+      kodeBukti: trunc(a.kodeBukti, 10),
+      namaBukti: trunc(a.namaBukti, 300),
+      orderIndex: a.orderIndex ?? idx + 1,
+      publicCatalog: true,
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+
   seed.guru.forEach((g) => {
     const id = sanitizeId(g.id, 64);
     batch1.set(doc(db, 'guru', id), {
@@ -844,6 +921,43 @@ async function queryRoleScopedCollection(
     return Array.from(merged.values());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, collectionName);
+  }
+}
+
+async function queryPkksScopedCollection(
+  collectionName: 'berkasKepsek' | 'penilaianKepsek',
+  email: string,
+  uid: string
+): Promise<Array<Record<string, unknown>>> {
+  const isBootstrapped = email === ADMIN_BOOTSTRAP_EMAIL;
+  if (isBootstrapped) {
+    try {
+      const snap = await getDocs(collection(db, collectionName));
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() } as Record<string, unknown>));
+    } catch {
+      return [];
+    }
+  }
+
+  const fields = ['ownerUid', 'kepsekEmail', 'pengawasEmail'] as const;
+  const merged = new Map<string, Record<string, unknown>>();
+  try {
+    const results = await Promise.all(
+      fields.map((field) => {
+        const val = field === 'ownerUid' ? uid : email;
+        if (!val) return Promise.resolve(null);
+        return getDocs(query(collection(db, collectionName), where(field, '==', val)));
+      })
+    );
+    results.forEach((snap) => {
+      if (!snap) return;
+      snap.docs.forEach((d) => {
+        merged.set(d.id, { id: d.id, ...d.data() });
+      });
+    });
+    return Array.from(merged.values());
+  } catch {
+    return [];
   }
 }
 
@@ -988,10 +1102,42 @@ export async function fetchSadigData(
     }
   }
 
-  const [rawGuru, rawPenilaian, rawCatatan] = await Promise.all([
+  let aspekKepsekSnap;
+  try {
+    aspekKepsekSnap = await getDocs(
+      query(collection(db, 'aspekKepsek'), where('publicCatalog', '==', true))
+    );
+  } catch {
+    aspekKepsekSnap = null;
+  }
+
+  const aspekKepsek: AspekKepsekItem[] =
+    aspekKepsekSnap && !aspekKepsekSnap.empty
+      ? aspekKepsekSnap.docs
+          .map((d) => {
+            const a = d.data();
+            return {
+              id: String(a.id || d.id),
+              komponen: String(a.komponen || DEFAULT_PKKS_KOMPONEN),
+              noUrut: Number(a.noUrut ?? 1),
+              uraianTugas: String(a.uraianTugas || ''),
+              kodeBukti: String(a.kodeBukti || 'a'),
+              namaBukti: String(a.namaBukti || ''),
+              orderIndex: Number(a.orderIndex ?? 0),
+            };
+          })
+          .sort((a, b) => {
+            if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+            return Number(a.orderIndex ?? 0) - Number(b.orderIndex ?? 0);
+          })
+      : DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+
+  const [rawGuru, rawPenilaian, rawCatatan, rawBerkasKepsek, rawPenilaianKepsek] = await Promise.all([
     queryRoleScopedCollection('guru', authEmail, authUid),
     queryRoleScopedCollection('penilaian', authEmail, authUid),
     queryRoleScopedCollection('catatanTahap', authEmail, authUid),
+    queryPkksScopedCollection('berkasKepsek', authEmail, authUid),
+    queryPkksScopedCollection('penilaianKepsek', authEmail, authUid),
   ]);
 
   const guru: GuruRecord[] = rawGuru
@@ -1021,7 +1167,7 @@ export async function fetchSadigData(
     nipGuru: String(p.nipGuru || ''),
     idAspek: String(p.idAspek || ''),
     tahap: p.tahap as TahapSupervisi,
-    skor: p.skor === null || p.skor === undefined ? null : (Number(p.skor) as 1 | 2 | 3 | 4),
+    skor: p.skor === null || p.skor === undefined ? null : (Number(p.skor) as 1 | 2 | 3 | 4 | 5),
     teksRefleksi: String(p.teksRefleksi || ''),
     catatan: String(p.catatan || ''),
     penilai: String(p.penilai || ''),
@@ -1039,6 +1185,25 @@ export async function fetchSadigData(
     updatedAt: String(c.updatedAtDate || todayIso()),
   }));
 
+  const berkasKepsek: BerkasKepsekItem[] = rawBerkasKepsek.map((b) => ({
+    id: String(b.id || b.idAspek || ''),
+    idAspek: String(b.idAspek || b.id || ''),
+    linkDrive: String(b.linkDrive || ''),
+    catatanKepsek: String(b.catatanKepsek || ''),
+  }));
+
+  const penilaianKepsek: PenilaianKepsekItem[] = rawPenilaianKepsek.map((p) => ({
+    id: String(p.id || p.idAspek || ''),
+    idAspek: String(p.idAspek || p.id || ''),
+    skor:
+      p.skor === null || p.skor === undefined
+        ? null
+        : (Number(p.skor) as 0 | 1 | 2 | 3),
+    ket: String(p.ket || ''),
+    penilai: String(p.penilai || ''),
+    tanggalPenilaian: String(p.tanggalPenilaian || ''),
+  }));
+
   return {
     users,
     guru,
@@ -1050,6 +1215,9 @@ export async function fetchSadigData(
     catatanTahap,
     pengaturan,
     rekap: buildRekap(guru, aspekPersiapan, aspekPelaksanaan, aspekEvaluasi, penilaian),
+    aspekKepsek,
+    berkasKepsek,
+    penilaianKepsek,
   };
 }
 
@@ -1229,7 +1397,7 @@ export async function savePenilaianFs(params: {
   tahap: TahapSupervisi;
   items: Array<{
     idAspek: string;
-    skor: 1 | 2 | 3 | 4 | null;
+    skor: 1 | 2 | 3 | 4 | 5 | null;
     teksRefleksi?: string;
     catatan: string;
   }>;
@@ -1412,23 +1580,41 @@ export async function seedBkAspekFs(
     const items = getAspekForGuru([], tahap, 'BK');
     items.forEach((a, idx) => {
       const id = sanitizeId(a.id, 64);
-      if (existingSet.has(id)) return;
       count++;
-      batch.set(doc(db, 'aspek', id), {
-        id,
-        tahap,
-        kelompok: trunc(a.kelompok, 150),
-        aspek: trunc(a.aspek, 300),
-        kategoriDeskripsi: trunc(a.kategoriDeskripsi, 1000),
-        tipePenilaian: a.tipePenilaian || 'skor',
-        targetMapel: 'BK',
-        orderIndex: a.orderIndex ?? 100 + idx + 1,
-        publicCatalog: true,
-        ownerUid: sanitizeId(ownerUid, 128),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const ref = doc(db, 'aspek', id);
+      if (existingSet.has(id)) {
+        batch.update(ref, {
+          kelompok: trunc(a.kelompok, 150),
+          aspek: trunc(a.aspek, 300),
+          kategoriDeskripsi: trunc(a.kategoriDeskripsi, 1000),
+          tipePenilaian: a.tipePenilaian || 'skor',
+          targetMapel: 'BK',
+          orderIndex: a.orderIndex ?? 100 + idx + 1,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          id,
+          tahap,
+          kelompok: trunc(a.kelompok, 150),
+          aspek: trunc(a.aspek, 300),
+          kategoriDeskripsi: trunc(a.kategoriDeskripsi, 1000),
+          tipePenilaian: a.tipePenilaian || 'skor',
+          targetMapel: 'BK',
+          orderIndex: a.orderIndex ?? 100 + idx + 1,
+          publicCatalog: true,
+          ownerUid: sanitizeId(ownerUid, 128),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
+  });
+
+  OBSOLETE_BK_ASPEK_IDS.forEach((obsId) => {
+    if (existingSet.has(obsId)) {
+      batch.delete(doc(db, 'aspek', obsId));
+    }
   });
 
   if (count === 0) return 0;
@@ -1596,6 +1782,24 @@ export async function saveDirectoryUserFs(
     } catch {
       // Optional sync; skip silently if user hasn't logged in yet
     }
+
+    if (input.role === 'Kepala Sekolah' || input.role === 'Pengawas Sekolah') {
+      const emailField = input.role === 'Kepala Sekolah' ? 'kepsekEmail' : 'pengawasEmail';
+      for (const colName of ['berkasKepsek', 'penilaianKepsek'] as const) {
+        try {
+          const snap = await getDocs(collection(db, colName));
+          if (!snap.empty) {
+            const batch = writeBatch(db);
+            snap.docs.forEach((d) => {
+              batch.update(d.ref, { [emailField]: email, updatedAt: serverTimestamp() });
+            });
+            await batch.commit();
+          }
+        } catch {
+          // Best-effort sync
+        }
+      }
+    }
   }
 }
 
@@ -1655,3 +1859,237 @@ export async function savePengaturanFs(
     );
   }
 }
+
+async function ensureAspekKepsekSeededInFirestore(ownerUid: string): Promise<void> {
+  const existing = await getDocs(collection(db, 'aspekKepsek'));
+  if (!existing.empty) return;
+  const uid = sanitizeId(ownerUid, 128);
+  const batch = writeBatch(db);
+  DEFAULT_ASPEK_KEPSEK.forEach((a, idx) => {
+    const id = sanitizeId(a.id, 64);
+    batch.set(doc(db, 'aspekKepsek', id), {
+      id,
+      komponen: trunc(a.komponen || DEFAULT_PKKS_KOMPONEN, 250),
+      noUrut: Number(a.noUrut ?? 1),
+      uraianTugas: trunc(a.uraianTugas, 300),
+      kodeBukti: trunc(a.kodeBukti, 10),
+      namaBukti: trunc(a.namaBukti, 300),
+      orderIndex: a.orderIndex ?? idx + 1,
+      publicCatalog: true,
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await batch.commit();
+}
+
+export async function seedAspekKepsekFs(ownerUid: string): Promise<void> {
+  const uid = sanitizeId(ownerUid, 128);
+  const batch = writeBatch(db);
+  DEFAULT_ASPEK_KEPSEK.forEach((a, idx) => {
+    const id = sanitizeId(a.id, 64);
+    batch.set(doc(db, 'aspekKepsek', id), {
+      id,
+      komponen: trunc(a.komponen || DEFAULT_PKKS_KOMPONEN, 250),
+      noUrut: Number(a.noUrut ?? 1),
+      uraianTugas: trunc(a.uraianTugas, 300),
+      kodeBukti: trunc(a.kodeBukti, 10),
+      namaBukti: trunc(a.namaBukti, 300),
+      orderIndex: a.orderIndex ?? idx + 1,
+      publicCatalog: true,
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'aspekKepsek/seed');
+  }
+}
+
+export async function saveAspekKepsekFs(
+  input: Partial<AspekKepsekItem>,
+  existingList: AspekKepsekItem[],
+  ownerUid: string
+): Promise<void> {
+  const uid = sanitizeId(ownerUid, 128);
+  await ensureAspekKepsekSeededInFirestore(uid);
+
+  if (input.id) {
+    const id = sanitizeId(input.id, 64);
+    try {
+      await updateDoc(doc(db, 'aspekKepsek', id), {
+        komponen: trunc(input.komponen || DEFAULT_PKKS_KOMPONEN, 250),
+        noUrut: Math.max(1, Math.min(100, Number(input.noUrut ?? 1))),
+        uraianTugas: trunc(input.uraianTugas, 300),
+        kodeBukti: trunc(input.kodeBukti || 'a', 10),
+        namaBukti: trunc(input.namaBukti, 300),
+        orderIndex: Number(input.orderIndex ?? 1),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `aspekKepsek/${id}`);
+    }
+    return;
+  }
+
+  const maxOrder = existingList.reduce(
+    (m, item) => Math.max(m, item.orderIndex || 0),
+    existingList.length
+  );
+  const newId = sanitizeId(`PKKS_${Date.now().toString().slice(-6)}`, 64);
+  try {
+    await setDoc(doc(db, 'aspekKepsek', newId), {
+      id: newId,
+      komponen: trunc(input.komponen || DEFAULT_PKKS_KOMPONEN, 250),
+      noUrut: Math.max(1, Math.min(100, Number(input.noUrut ?? 1))),
+      uraianTugas: trunc(input.uraianTugas, 300),
+      kodeBukti: trunc(input.kodeBukti || 'a', 10),
+      namaBukti: trunc(input.namaBukti, 300),
+      orderIndex: Number(input.orderIndex ?? maxOrder + 1),
+      publicCatalog: true,
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `aspekKepsek/${newId}`);
+  }
+}
+
+export async function deleteAspekKepsekFs(id: string, ownerUid: string): Promise<void> {
+  const safeId = sanitizeId(id, 64);
+  try {
+    await ensureAspekKepsekSeededInFirestore(ownerUid);
+    await deleteDoc(doc(db, 'aspekKepsek', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `aspekKepsek/${safeId}`);
+  }
+}
+
+export async function saveBerkasKepsekFs(
+  items: Array<Pick<BerkasKepsekItem, 'idAspek' | 'linkDrive' | 'catatanKepsek'>>,
+  directoryUsers: UserAccount[],
+  ownerUid: string,
+  actorEmail: string
+): Promise<void> {
+  const uid = sanitizeId(ownerUid, 128);
+  const roleEmails = resolveRoleEmails(directoryUsers, '', '', '');
+  const kepsekEmail = trunc(roleEmails.kepsekEmail || actorEmail || '', 200);
+  const pengawasEmail = trunc(roleEmails.pengawasEmail || '', 200);
+
+  for (const item of items) {
+    const cleanUrl = trunc((item.linkDrive || '').trim(), 500);
+    if (cleanUrl && !isValidHttpUrl(cleanUrl)) {
+      throw new Error(`Tautan bukti (${item.idAspek}) harus diawali http:// atau https://.`);
+    }
+    const id = sanitizeId(item.idAspek, 64);
+    const ref = doc(db, 'berkasKepsek', id);
+    let existingSnap;
+    try {
+      existingSnap = await getDoc(ref);
+    } catch {
+      existingSnap = null;
+    }
+
+    try {
+      if (existingSnap && existingSnap.exists()) {
+        await updateDoc(ref, {
+          linkDrive: cleanUrl,
+          catatanKepsek: trunc(item.catatanKepsek || '', 1000),
+          kepsekEmail: kepsekEmail || String(existingSnap.data().kepsekEmail || ''),
+          pengawasEmail: pengawasEmail || String(existingSnap.data().pengawasEmail || ''),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          id,
+          idAspek: id,
+          linkDrive: cleanUrl,
+          catatanKepsek: trunc(item.catatanKepsek || '', 1000),
+          ownerUid: uid,
+          kepsekEmail,
+          pengawasEmail,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        existingSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        `berkasKepsek/${id}`
+      );
+    }
+  }
+}
+
+export async function savePenilaianKepsekFs(params: {
+  penilai: string;
+  tanggalPenilaian: string;
+  items: Array<{ idAspek: string; skor: 0 | 1 | 2 | 3 | null; ket: string }>;
+  directoryUsers: UserAccount[];
+  ownerUid: string;
+  actorEmail: string;
+}): Promise<void> {
+  const uid = sanitizeId(params.ownerUid, 128);
+  const roleEmails = resolveRoleEmails(params.directoryUsers, '', '', '');
+  const kepsekEmail = trunc(roleEmails.kepsekEmail || '', 200);
+  const pengawasEmail = trunc(roleEmails.pengawasEmail || params.actorEmail || '', 200);
+  const penilaiName = trunc(params.penilai || 'Pengawas Sekolah', 150);
+  const tgl = trunc(params.tanggalPenilaian || todayIso(), 20);
+
+  for (const item of params.items) {
+    const id = sanitizeId(item.idAspek, 64);
+    const ref = doc(db, 'penilaianKepsek', id);
+    const parsedSkor =
+      item.skor === null || item.skor === undefined
+        ? null
+        : ([0, 1, 2, 3].includes(Number(item.skor)) ? Number(item.skor) : null);
+
+    let existingSnap;
+    try {
+      existingSnap = await getDoc(ref);
+    } catch {
+      existingSnap = null;
+    }
+
+    try {
+      if (existingSnap && existingSnap.exists()) {
+        await updateDoc(ref, {
+          skor: parsedSkor,
+          ket: trunc(item.ket || '', 1000),
+          penilai: penilaiName,
+          tanggalPenilaian: tgl,
+          kepsekEmail: kepsekEmail || String(existingSnap.data().kepsekEmail || ''),
+          pengawasEmail: pengawasEmail || String(existingSnap.data().pengawasEmail || ''),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          id,
+          idAspek: id,
+          skor: parsedSkor,
+          ket: trunc(item.ket || '', 1000),
+          penilai: penilaiName,
+          tanggalPenilaian: tgl,
+          ownerUid: uid,
+          kepsekEmail,
+          pengawasEmail,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        existingSnap?.exists() ? OperationType.UPDATE : OperationType.CREATE,
+        `penilaianKepsek/${id}`
+      );
+    }
+  }
+}
+

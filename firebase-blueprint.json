@@ -121,7 +121,7 @@
     },
     "PenilaianItem": {
       "title": "Penilaian Aspek",
-      "description": "Assessment entry for a specific teacher and aspect (1-4 score or Dialog Refleksi text).",
+      "description": "Assessment entry for a specific teacher and aspect (1-4 score for Umum, 1-5 score for BK, or Dialog Refleksi text).",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -203,6 +203,70 @@
         "namaPengawasSekolah", "nipPengawas", "tanggalPelaksanaanUmum",
         "tempatTanggalCetak", "logoKiri", "logoKanan", "ownerUid", "updatedAt"
       ]
+    },
+    "AspekKepsekItem": {
+      "title": "Instrumen PKKS Kepala Sekolah",
+      "description": "Configurable PKKS instrument evidence items managed by Admin for Kepala Sekolah performance evaluation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "komponen": { "type": "string", "minLength": 2, "maxLength": 250 },
+        "noUrut": { "type": "number" },
+        "uraianTugas": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "kodeBukti": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "namaBukti": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "orderIndex": { "type": "number" },
+        "publicCatalog": { "type": "boolean" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "komponen", "noUrut", "uraianTugas", "kodeBukti", "namaBukti",
+        "orderIndex", "publicCatalog", "ownerUid", "createdAt", "updatedAt"
+      ]
+    },
+    "BerkasKepsekItem": {
+      "title": "Berkas PKKS Kepala Sekolah",
+      "description": "Uploaded evidence link submitted by Kepala Sekolah per PKKS instrument item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idAspek": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "linkDrive": { "type": "string", "maxLength": 500 },
+        "catatanKepsek": { "type": "string", "maxLength": 1000 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kepsekEmail": { "type": "string", "maxLength": 200 },
+        "pengawasEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "idAspek", "linkDrive", "catatanKepsek", "ownerUid",
+        "kepsekEmail", "pengawasEmail", "createdAt", "updatedAt"
+      ]
+    },
+    "PenilaianKepsekItem": {
+      "title": "Penilaian PKKS Kepala Sekolah",
+      "description": "Assessment scores (0-3) and notes submitted by Pengawas Sekolah for PKKS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idAspek": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "skor": { "type": "number" },
+        "ket": { "type": "string", "maxLength": 1000 },
+        "penilai": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "tanggalPenilaian": { "type": "string", "maxLength": 20 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kepsekEmail": { "type": "string", "maxLength": 200 },
+        "pengawasEmail": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "idAspek", "ket", "penilai", "tanggalPenilaian", "ownerUid",
+        "kepsekEmail", "pengawasEmail", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -229,6 +293,18 @@
     "/poinBerkas/{poinId}": {
       "schema": { "$ref": "#/entities/PoinBerkasItem" },
       "description": "Checklist points for Kepala Sekolah document verification"
+    },
+    "/aspekKepsek/{aspekId}": {
+      "schema": { "$ref": "#/entities/AspekKepsekItem" },
+      "description": "PKKS instrument aspects for Kepala Sekolah performance evaluation"
+    },
+    "/berkasKepsek/{berkasId}": {
+      "schema": { "$ref": "#/entities/BerkasKepsekItem" },
+      "description": "Evidence document links uploaded by Kepala Sekolah for PKKS"
+    },
+    "/penilaianKepsek/{nilaiId}": {
+      "schema": { "$ref": "#/entities/PenilaianKepsekItem" },
+      "description": "PKKS scores and notes evaluated by Pengawas Sekolah"
     },
     "/penilaian/{penilaianId}": {
       "schema": { "$ref": "#/entities/PenilaianItem" },

@@ -2,9 +2,12 @@ import { auth } from '../firebase';
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   GuruRecord,
   KelengkapanBerkas,
   PengaturanSekolah,
+  PenilaianKepsekItem,
   PoinBerkasItem,
   StatusBerkas,
   StatusPoinBerkas,
@@ -15,11 +18,16 @@ import type {
   UserRole,
 } from '../types';
 import {
+  DEFAULT_ASPEK_KEPSEK,
   DEFAULT_BK_ASPEK_EVALUASI,
   DEFAULT_BK_ASPEK_PELAKSANAAN,
   DEFAULT_BK_ASPEK_PERSIAPAN,
+  DEFAULT_PKKS_KOMPONEN,
   DEFAULT_POIN_BERKAS,
+  OBSOLETE_BK_ASPEK_IDS,
   getAspekForGuru,
+  hasLegacyBkTemplate,
+  isValidHttpUrl,
   resolveAspekTargetMapel,
 } from '../types';
 import {
@@ -27,21 +35,27 @@ import {
   bulkImportGuruFs,
   createDefaultSeedData,
   deleteAspekFs,
+  deleteAspekKepsekFs,
   deleteDirectoryUserFs,
   deleteGuruFs,
   deletePoinBerkasFs,
   saveAspekFs,
+  saveAspekKepsekFs,
+  saveBerkasKepsekFs,
   saveDirectoryUserFs,
   saveGuruFs,
   savePengaturanFs,
   savePenilaianFs,
+  savePenilaianKepsekFs,
   savePoinBerkasFs,
+  seedAspekKepsekFs,
   seedBkAspekFs,
   uploadBerkasGuruFs,
   verifikasiKepsekFs,
 } from './firestoreDb';
 import {
   bulkImportGuruSb,
+  deleteAspekKepsekSb,
   deleteAspekSb,
   deleteDirectoryUserSb,
   deleteGuruSb,
@@ -49,12 +63,16 @@ import {
   fetchSupabaseState,
   isSupabaseConfigured,
   loginWithSupabase,
+  saveAspekKepsekSb,
   saveAspekSb,
+  saveBerkasKepsekSb,
   saveDirectoryUserSb,
   saveGuruSb,
   savePengaturanSb,
+  savePenilaianKepsekSb,
   savePenilaianSb,
   savePoinBerkasSb,
+  seedAspekKepsekSb,
   seedBkAspekSb,
   uploadBerkasGuruSb,
   verifikasiKepsekSb,
@@ -62,6 +80,7 @@ import {
 import {
   bulkImportGuruGas,
   deleteAspekGas,
+  deleteAspekKepsekGas,
   deleteDirectoryUserGas,
   deleteGuruGas,
   deletePoinBerkasGas,
@@ -70,11 +89,15 @@ import {
   loginWithGas,
   quickLoginGas,
   saveAspekGas,
+  saveAspekKepsekGas,
+  saveBerkasKepsekGas,
   saveDirectoryUserGas,
   saveGuruGas,
   savePengaturanGas,
   savePenilaianGas,
+  savePenilaianKepsekGas,
   savePoinBerkasGas,
+  seedAspekKepsekGas,
   seedBkAspekGas,
   uploadBerkasGuruGas,
   verifikasiKepsekGas,
@@ -122,20 +145,74 @@ export function getCachedBranding(): PublicBranding | null {
 
 type LocalDb = ReturnType<typeof createDefaultSeedData>;
 
-function mergeDefaultBkAspects(db: LocalDb): boolean {
+function upsertDefaultBkStage(list: AspekItem[], defaults: AspekItem[]): boolean {
   let changed = false;
-  const ensureStage = (list: AspekItem[], defaults: AspekItem[]) => {
-    const hasAnyBk = list.some((a) => resolveAspekTargetMapel(a) === 'BK');
-    if (!hasAnyBk) {
-      list.push(...defaults.map((d) => ({ ...d })));
+  const defaultMap = new Map(defaults.map((d) => [d.id, d]));
+
+  // Remove obsolete legacy BK IDs (BK_E6, BK_E7)
+  for (let i = list.length - 1; i >= 0; i--) {
+    if ((OBSOLETE_BK_ASPEK_IDS as readonly string[]).includes(list[i].id)) {
+      list.splice(i, 1);
       changed = true;
     }
-  };
-  ensureStage(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
-  ensureStage(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
-  ensureStage(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
+  }
+
+  defaults.forEach((def) => {
+    const idx = list.findIndex((a) => a.id === def.id);
+    if (idx === -1) {
+      list.push({ ...def });
+      changed = true;
+    } else if (
+      list[idx].kelompok !== def.kelompok ||
+      list[idx].aspek !== def.aspek ||
+      list[idx].kategoriDeskripsi !== def.kategoriDeskripsi ||
+      list[idx].tipePenilaian !== def.tipePenilaian
+    ) {
+      list[idx] = { ...def };
+      changed = true;
+    }
+  });
+
+  // Keep any custom user-added BK_* aspects that are not part of default IDs
+  list.sort((a, b) => {
+    const da = defaultMap.get(a.id)?.orderIndex ?? a.orderIndex ?? 999;
+    const db = defaultMap.get(b.id)?.orderIndex ?? b.orderIndex ?? 999;
+    return da - db;
+  });
+
+  return changed;
+}
+
+function mergeDefaultBkAspects(db: LocalDb): boolean {
+  let changed = false;
+  const hasAnyBk =
+    db.aspekPersiapan.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
+    db.aspekPelaksanaan.some((a) => resolveAspekTargetMapel(a) === 'BK') ||
+    db.aspekEvaluasi.some((a) => resolveAspekTargetMapel(a) === 'BK');
+
+  if (
+    !hasAnyBk ||
+    hasLegacyBkTemplate(db.aspekPersiapan, db.aspekPelaksanaan, db.aspekEvaluasi)
+  ) {
+    if (upsertDefaultBkStage(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN)) changed = true;
+    if (upsertDefaultBkStage(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN)) changed = true;
+    if (upsertDefaultBkStage(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI)) changed = true;
+  }
+
   if (!Array.isArray(db.poinBerkas) || db.poinBerkas.length === 0) {
     db.poinBerkas = DEFAULT_POIN_BERKAS.map((p) => ({ ...p }));
+    changed = true;
+  }
+  if (!Array.isArray(db.aspekKepsek) || db.aspekKepsek.length === 0) {
+    db.aspekKepsek = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+    changed = true;
+  }
+  if (!Array.isArray(db.berkasKepsek)) {
+    db.berkasKepsek = [];
+    changed = true;
+  }
+  if (!Array.isArray(db.penilaianKepsek)) {
+    db.penilaianKepsek = [];
     changed = true;
   }
   return changed;
@@ -148,6 +225,12 @@ function normalizePayload(payload: AppDatabasePayload): AppDatabasePayload {
       Array.isArray(payload.poinBerkas) && payload.poinBerkas.length > 0
         ? payload.poinBerkas
         : DEFAULT_POIN_BERKAS.map((p) => ({ ...p })),
+    aspekKepsek:
+      Array.isArray(payload.aspekKepsek) && payload.aspekKepsek.length > 0
+        ? payload.aspekKepsek
+        : DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a })),
+    berkasKepsek: Array.isArray(payload.berkasKepsek) ? payload.berkasKepsek : [],
+    penilaianKepsek: Array.isArray(payload.penilaianKepsek) ? payload.penilaianKepsek : [],
   };
 }
 
@@ -542,7 +625,7 @@ export async function savePenilaianClient(params: {
   tahap: TahapSupervisi;
   items: Array<{
     idAspek: string;
-    skor: 1 | 2 | 3 | 4 | null;
+    skor: 1 | 2 | 3 | 4 | 5 | null;
     teksRefleksi?: string;
     catatan: string;
   }>;
@@ -605,7 +688,7 @@ export async function savePenilaianClient(params: {
       nipGuru: params.guru.nip,
       idAspek: item.idAspek,
       tahap: params.tahap,
-      skor: isText ? null : (Number(item.skor) as 1 | 2 | 3 | 4),
+      skor: isText ? null : (Number(item.skor) as 1 | 2 | 3 | 4 | 5),
       teksRefleksi: isText ? item.teksRefleksi?.trim() || '' : undefined,
       catatan: item.catatan?.trim() || '',
       penilai: params.penilai,
@@ -731,15 +814,9 @@ export async function seedBkTemplateClient(
   }
 
   const db = loadLocalDb();
-  const upsertStage = (list: AspekItem[], defaults: AspekItem[]) => {
-    const ids = new Set(list.map((a) => a.id));
-    defaults.forEach((d) => {
-      if (!ids.has(d.id)) list.push({ ...d });
-    });
-  };
-  upsertStage(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
-  upsertStage(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
-  upsertStage(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
+  upsertDefaultBkStage(db.aspekPersiapan, DEFAULT_BK_ASPEK_PERSIAPAN);
+  upsertDefaultBkStage(db.aspekPelaksanaan, DEFAULT_BK_ASPEK_PELAKSANAAN);
+  upsertDefaultBkStage(db.aspekEvaluasi, DEFAULT_BK_ASPEK_EVALUASI);
   saveLocalDb(db);
   return toPayload(db);
 }
@@ -1002,3 +1079,273 @@ export async function savePengaturanClient(
   saveLocalDb(db);
   return toPayload(db);
 }
+
+export async function saveAspekKepsekClient(
+  input: Partial<AspekKepsekItem>,
+  existingList: AspekKepsekItem[],
+  ownerUid: string
+): Promise<AppDatabasePayload | null> {
+  if (auth.currentUser) {
+    await saveAspekKepsekFs(input, existingList, ownerUid);
+    return null;
+  }
+  if (isGasConfigured()) {
+    return saveAspekKepsekGas(input);
+  }
+  if (isSupabaseConfigured()) {
+    return saveAspekKepsekSb(input, existingList);
+  }
+  const remote = await tryFetchJson<{ success: boolean; message?: string; data?: AppDatabasePayload }>(
+    '/api/kepsek-pkks/aspek',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    }
+  );
+  if (!remote.networkUnavailable && remote.json) {
+    if (!remote.ok || !remote.json.success) {
+      throw new Error(remote.json.message || 'Gagal menyimpan instrumen Kepala Sekolah.');
+    }
+    return remote.json.data || null;
+  }
+
+  const db = loadLocalDb();
+  if (!Array.isArray(db.aspekKepsek)) {
+    db.aspekKepsek = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+  }
+  if (input.id) {
+    const idx = db.aspekKepsek.findIndex((a) => a.id === input.id);
+    if (idx !== -1) {
+      db.aspekKepsek[idx] = {
+        id: input.id,
+        komponen: (input.komponen || db.aspekKepsek[idx].komponen || DEFAULT_PKKS_KOMPONEN).trim(),
+        noUrut: Number(input.noUrut ?? db.aspekKepsek[idx].noUrut ?? 1),
+        uraianTugas: (input.uraianTugas || '').trim(),
+        kodeBukti: (input.kodeBukti || 'a').trim(),
+        namaBukti: (input.namaBukti || '').trim(),
+        orderIndex: Number(input.orderIndex ?? db.aspekKepsek[idx].orderIndex ?? idx + 1),
+      };
+    }
+  } else {
+    const maxOrder = db.aspekKepsek.reduce(
+      (max, a) => Math.max(max, Number(a.orderIndex ?? 0)),
+      db.aspekKepsek.length
+    );
+    db.aspekKepsek.push({
+      id: `PKKS_${Date.now().toString().slice(-6)}`,
+      komponen: (input.komponen || DEFAULT_PKKS_KOMPONEN).trim(),
+      noUrut: Math.max(1, Number(input.noUrut ?? 1)),
+      uraianTugas: (input.uraianTugas || '').trim(),
+      kodeBukti: (input.kodeBukti || 'a').trim(),
+      namaBukti: (input.namaBukti || '').trim(),
+      orderIndex: Number(input.orderIndex ?? maxOrder + 1),
+    });
+  }
+  db.aspekKepsek.sort((a, b) => {
+    if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+    return Number(a.orderIndex ?? 0) - Number(b.orderIndex ?? 0);
+  });
+  saveLocalDb(db);
+  return toPayload(db);
+}
+
+export async function deleteAspekKepsekClient(
+  id: string,
+  ownerUid: string
+): Promise<AppDatabasePayload | null> {
+  if (auth.currentUser) {
+    await deleteAspekKepsekFs(id, ownerUid);
+    return null;
+  }
+  if (isGasConfigured()) {
+    return deleteAspekKepsekGas(id);
+  }
+  if (isSupabaseConfigured()) {
+    return deleteAspekKepsekSb(id);
+  }
+  const remote = await tryFetchJson<{ success: boolean; message?: string; data?: AppDatabasePayload }>(
+    `/api/kepsek-pkks/aspek/${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
+  );
+  if (!remote.networkUnavailable && remote.json) {
+    if (!remote.ok || !remote.json.success) {
+      throw new Error(remote.json.message || 'Gagal menghapus instrumen Kepala Sekolah.');
+    }
+    return remote.json.data || null;
+  }
+
+  const db = loadLocalDb();
+  db.aspekKepsek = (db.aspekKepsek || []).filter((a) => a.id !== id);
+  db.berkasKepsek = (db.berkasKepsek || []).filter((b) => b.idAspek !== id);
+  db.penilaianKepsek = (db.penilaianKepsek || []).filter((p) => p.idAspek !== id);
+  saveLocalDb(db);
+  return toPayload(db);
+}
+
+export async function seedAspekKepsekClient(ownerUid: string): Promise<AppDatabasePayload | null> {
+  if (auth.currentUser) {
+    await seedAspekKepsekFs(ownerUid);
+    return null;
+  }
+  if (isGasConfigured()) {
+    return seedAspekKepsekGas();
+  }
+  if (isSupabaseConfigured()) {
+    return seedAspekKepsekSb();
+  }
+  const remote = await tryFetchJson<{ success: boolean; message?: string; data?: AppDatabasePayload }>(
+    '/api/kepsek-pkks/aspek/seed',
+    { method: 'POST' }
+  );
+  if (!remote.networkUnavailable && remote.json) {
+    if (!remote.ok || !remote.json.success) {
+      throw new Error(remote.json.message || 'Gagal memuat template PKKS 3.');
+    }
+    return remote.json.data || null;
+  }
+
+  const db = loadLocalDb();
+  const list = Array.isArray(db.aspekKepsek) ? [...db.aspekKepsek] : [];
+  const existingIds = new Set(list.map((a) => a.id));
+  for (const def of DEFAULT_ASPEK_KEPSEK) {
+    if (!existingIds.has(def.id)) {
+      list.push({ ...def });
+    }
+  }
+  db.aspekKepsek = list.sort((a, b) => Number(a.orderIndex ?? 0) - Number(b.orderIndex ?? 0));
+  saveLocalDb(db);
+  return toPayload(db);
+}
+
+export async function saveBerkasKepsekClient(params: {
+  items: Array<Pick<BerkasKepsekItem, 'idAspek' | 'linkDrive' | 'catatanKepsek'>>;
+  directoryUsers: UserAccount[];
+  ownerUid: string;
+  actorEmail: string;
+}): Promise<AppDatabasePayload | null> {
+  for (const it of params.items) {
+    const clean = (it.linkDrive || '').trim();
+    if (clean && !isValidHttpUrl(clean)) {
+      throw new Error(`Tautan bukti (${it.idAspek}) harus diawali http:// atau https://.`);
+    }
+  }
+  if (auth.currentUser) {
+    await saveBerkasKepsekFs(
+      params.items,
+      params.directoryUsers,
+      params.ownerUid,
+      params.actorEmail
+    );
+    return null;
+  }
+  if (isGasConfigured()) {
+    return saveBerkasKepsekGas(params.items);
+  }
+  if (isSupabaseConfigured()) {
+    return saveBerkasKepsekSb(params.items);
+  }
+  const remote = await tryFetchJson<{ success: boolean; message?: string; data?: AppDatabasePayload }>(
+    '/api/kepsek-pkks/berkas',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: params.items }),
+    }
+  );
+  if (!remote.networkUnavailable && remote.json) {
+    if (!remote.ok || !remote.json.success) {
+      throw new Error(remote.json.message || 'Gagal menyimpan berkas PKKS.');
+    }
+    return remote.json.data || null;
+  }
+
+  const db = loadLocalDb();
+  const map = new Map<string, BerkasKepsekItem>();
+  for (const existing of db.berkasKepsek || []) {
+    map.set(existing.idAspek, existing);
+  }
+  const now = new Date().toISOString().slice(0, 10);
+  for (const it of params.items) {
+    map.set(it.idAspek, {
+      id: it.idAspek,
+      idAspek: it.idAspek,
+      linkDrive: (it.linkDrive || '').trim(),
+      catatanKepsek: (it.catatanKepsek || '').trim(),
+      updatedAt: now,
+    });
+  }
+  db.berkasKepsek = Array.from(map.values());
+  saveLocalDb(db);
+  return toPayload(db);
+}
+
+export async function savePenilaianKepsekClient(params: {
+  penilai: string;
+  tanggalPenilaian: string;
+  items: Array<{ idAspek: string; skor: 0 | 1 | 2 | 3 | null; ket: string }>;
+  directoryUsers: UserAccount[];
+  ownerUid: string;
+  actorEmail: string;
+}): Promise<AppDatabasePayload | null> {
+  if (auth.currentUser) {
+    await savePenilaianKepsekFs(params);
+    return null;
+  }
+  if (isGasConfigured()) {
+    return savePenilaianKepsekGas({
+      penilai: params.penilai,
+      tanggalPenilaian: params.tanggalPenilaian,
+      items: params.items,
+    });
+  }
+  if (isSupabaseConfigured()) {
+    return savePenilaianKepsekSb({
+      penilai: params.penilai,
+      tanggalPenilaian: params.tanggalPenilaian,
+      items: params.items,
+    });
+  }
+  const remote = await tryFetchJson<{ success: boolean; message?: string; data?: AppDatabasePayload }>(
+    '/api/kepsek-pkks/penilaian',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        penilai: params.penilai,
+        tanggalPenilaian: params.tanggalPenilaian,
+        items: params.items,
+      }),
+    }
+  );
+  if (!remote.networkUnavailable && remote.json) {
+    if (!remote.ok || !remote.json.success) {
+      throw new Error(remote.json.message || 'Gagal menyimpan penilaian PKKS.');
+    }
+    return remote.json.data || null;
+  }
+
+  const db = loadLocalDb();
+  const map = new Map<string, PenilaianKepsekItem>();
+  for (const existing of db.penilaianKepsek || []) {
+    map.set(existing.idAspek, existing);
+  }
+  const now = new Date().toISOString().slice(0, 10);
+  const cleanPenilai = (params.penilai || 'Pengawas Sekolah').trim();
+  const cleanTgl = (params.tanggalPenilaian || now).trim();
+  for (const it of params.items) {
+    map.set(it.idAspek, {
+      id: it.idAspek,
+      idAspek: it.idAspek,
+      skor: it.skor,
+      ket: (it.ket || '').trim(),
+      penilai: cleanPenilai,
+      tanggalPenilaian: cleanTgl,
+      updatedAt: now,
+    });
+  }
+  db.penilaianKepsek = Array.from(map.values());
+  saveLocalDb(db);
+  return toPayload(db);
+}
+

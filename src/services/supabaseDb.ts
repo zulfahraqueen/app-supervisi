@@ -2,11 +2,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   CatatanTahap,
   GuruRecord,
   KelengkapanBerkas,
   PengaturanSekolah,
   PenilaianItem,
+  PenilaianKepsekItem,
   PoinBerkasItem,
   StatusBerkas,
   StatusPoinBerkas,
@@ -16,7 +19,13 @@ import type {
   UserAccount,
   UserRole,
 } from '../types';
-import { DEFAULT_POIN_BERKAS, getDefaultBkAspekByTahap } from '../types';
+import {
+  DEFAULT_ASPEK_KEPSEK,
+  DEFAULT_PKKS_KOMPONEN,
+  DEFAULT_POIN_BERKAS,
+  OBSOLETE_BK_ASPEK_IDS,
+  getDefaultBkAspekByTahap,
+} from '../types';
 import { buildRekap, createDefaultSeedData } from './firestoreDb';
 
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
@@ -236,6 +245,64 @@ export async function fetchSupabaseState(): Promise<AppDatabasePayload> {
     // Graceful fallback if sadig_poin_berkas table is not yet created
   }
 
+  let aspekKepsek: AspekKepsekItem[] = DEFAULT_ASPEK_KEPSEK.map((a) => ({ ...a }));
+  try {
+    const { data: akData, error: akErr } = await sb
+      .from('sadig_aspek_kepsek')
+      .select('*')
+      .order('order_index', { ascending: true });
+    if (!akErr && akData && akData.length > 0) {
+      aspekKepsek = akData.map((r) => ({
+        id: String(r.id),
+        komponen: String(r.komponen || DEFAULT_PKKS_KOMPONEN),
+        noUrut: Number(r.no_urut ?? 1),
+        uraianTugas: String(r.uraian_tugas || ''),
+        kodeBukti: String(r.kode_bukti || 'a'),
+        namaBukti: String(r.nama_bukti || ''),
+        orderIndex: Number(r.order_index ?? 0),
+      }));
+    }
+  } catch {
+    // Graceful fallback if sadig_aspek_kepsek table is not yet created
+  }
+
+  let berkasKepsek: BerkasKepsekItem[] = [];
+  try {
+    const { data: bkData, error: bkErr } = await sb.from('sadig_berkas_kepsek').select('*');
+    if (!bkErr && bkData) {
+      berkasKepsek = bkData.map((r) => ({
+        id: String(r.id || r.id_aspek),
+        idAspek: String(r.id_aspek || r.id),
+        linkDrive: String(r.link_drive || ''),
+        catatanKepsek: String(r.catatan_kepsek || ''),
+        updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+      }));
+    }
+  } catch {
+    // Graceful fallback if sadig_berkas_kepsek table is not yet created
+  }
+
+  let penilaianKepsek: PenilaianKepsekItem[] = [];
+  try {
+    const { data: pkData, error: pkErr } = await sb.from('sadig_penilaian_kepsek').select('*');
+    if (!pkErr && pkData) {
+      penilaianKepsek = pkData.map((r) => ({
+        id: String(r.id || r.id_aspek),
+        idAspek: String(r.id_aspek || r.id),
+        skor:
+          r.skor === null || r.skor === undefined
+            ? null
+            : (Number(r.skor) as 0 | 1 | 2 | 3),
+        ket: String(r.ket || ''),
+        penilai: String(r.penilai || ''),
+        tanggalPenilaian: String(r.tanggal_penilaian || ''),
+        updatedAt: r.updated_at ? String(r.updated_at) : undefined,
+      }));
+    }
+  } catch {
+    // Graceful fallback if sadig_penilaian_kepsek table is not yet created
+  }
+
   const users: UserAccount[] = (usersData || []).map((r) => ({
     id: String(r.id),
     username: String(r.username),
@@ -304,7 +371,7 @@ export async function fetchSupabaseState(): Promise<AppDatabasePayload> {
     nipGuru: String(r.nip_guru),
     idAspek: String(r.id_aspek),
     tahap: r.tahap as TahapSupervisi,
-    skor: r.skor === null || r.skor === undefined ? null : (Number(r.skor) as 1 | 2 | 3 | 4),
+    skor: r.skor === null || r.skor === undefined ? null : (Number(r.skor) as 1 | 2 | 3 | 4 | 5),
     teksRefleksi: r.teks_refleksi ? String(r.teks_refleksi) : undefined,
     catatan: String(r.catatan || ''),
     penilai: String(r.penilai || ''),
@@ -366,6 +433,9 @@ export async function fetchSupabaseState(): Promise<AppDatabasePayload> {
     catatanTahap,
     pengaturan,
     rekap: buildRekap(guru, aspekPersiapan, aspekPelaksanaan, aspekEvaluasi, penilaian),
+    aspekKepsek,
+    berkasKepsek,
+    penilaianKepsek,
   };
 }
 
@@ -586,7 +656,7 @@ export async function savePenilaianSb(params: {
   tahap: TahapSupervisi;
   items: Array<{
     idAspek: string;
-    skor: 1 | 2 | 3 | 4 | null;
+    skor: 1 | 2 | 3 | 4 | 5 | null;
     teksRefleksi?: string;
     catatan: string;
   }>;
@@ -722,6 +792,7 @@ export async function seedBkAspekSb(): Promise<AppDatabasePayload> {
   );
   const { error } = await sb.from('sadig_aspek').upsert(rows, { onConflict: 'id' });
   if (error) throw new Error(error.message);
+  await sb.from('sadig_aspek').delete().in('id', [...OBSOLETE_BK_ASPEK_IDS]);
   return fetchSupabaseState();
 }
 
@@ -802,3 +873,105 @@ export async function savePengaturanSb(input: PengaturanSekolah): Promise<AppDat
   if (error) throw new Error(error.message);
   return fetchSupabaseState();
 }
+
+export async function saveAspekKepsekSb(
+  input: Partial<AspekKepsekItem>,
+  existingList: AspekKepsekItem[]
+): Promise<AppDatabasePayload> {
+  const sb = getClient();
+  if (input.id) {
+    const { error } = await sb
+      .from('sadig_aspek_kepsek')
+      .update({
+        komponen: (input.komponen || DEFAULT_PKKS_KOMPONEN).trim(),
+        no_urut: Number(input.noUrut ?? 1),
+        uraian_tugas: (input.uraianTugas || '').trim(),
+        kode_bukti: (input.kodeBukti || 'a').trim(),
+        nama_bukti: (input.namaBukti || '').trim(),
+        order_index: Number(input.orderIndex ?? 1),
+      })
+      .eq('id', input.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const maxOrder = existingList.reduce(
+      (m, item) => Math.max(m, item.orderIndex || 0),
+      existingList.length
+    );
+    const newId = `PKKS_${Date.now().toString().slice(-6)}`;
+    const { error } = await sb.from('sadig_aspek_kepsek').insert({
+      id: newId,
+      komponen: (input.komponen || DEFAULT_PKKS_KOMPONEN).trim(),
+      no_urut: Number(input.noUrut ?? 1),
+      uraian_tugas: (input.uraianTugas || '').trim(),
+      kode_bukti: (input.kodeBukti || 'a').trim(),
+      nama_bukti: (input.namaBukti || '').trim(),
+      order_index: Number(input.orderIndex ?? maxOrder + 1),
+    });
+    if (error) throw new Error(error.message);
+  }
+  return fetchSupabaseState();
+}
+
+export async function deleteAspekKepsekSb(id: string): Promise<AppDatabasePayload> {
+  const sb = getClient();
+  const { error } = await sb.from('sadig_aspek_kepsek').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+  await sb.from('sadig_berkas_kepsek').delete().eq('id_aspek', id);
+  await sb.from('sadig_penilaian_kepsek').delete().eq('id_aspek', id);
+  return fetchSupabaseState();
+}
+
+export async function seedAspekKepsekSb(): Promise<AppDatabasePayload> {
+  const sb = getClient();
+  const rows = DEFAULT_ASPEK_KEPSEK.map((a, idx) => ({
+    id: a.id,
+    komponen: a.komponen,
+    no_urut: a.noUrut,
+    uraian_tugas: a.uraianTugas,
+    kode_bukti: a.kodeBukti,
+    nama_bukti: a.namaBukti,
+    order_index: a.orderIndex ?? idx + 1,
+  }));
+  const { error } = await sb.from('sadig_aspek_kepsek').upsert(rows, { onConflict: 'id' });
+  if (error) throw new Error(error.message);
+  return fetchSupabaseState();
+}
+
+export async function saveBerkasKepsekSb(
+  items: Array<Pick<BerkasKepsekItem, 'idAspek' | 'linkDrive' | 'catatanKepsek'>>
+): Promise<AppDatabasePayload> {
+  const sb = getClient();
+  const now = todayIso();
+  const rows = items.map((it) => ({
+    id: cleanKey(it.idAspek),
+    id_aspek: it.idAspek,
+    link_drive: (it.linkDrive || '').trim(),
+    catatan_kepsek: (it.catatanKepsek || '').trim(),
+    updated_at: now,
+  }));
+  const { error } = await sb.from('sadig_berkas_kepsek').upsert(rows, { onConflict: 'id' });
+  if (error) throw new Error(error.message);
+  return fetchSupabaseState();
+}
+
+export async function savePenilaianKepsekSb(params: {
+  penilai: string;
+  tanggalPenilaian: string;
+  items: Array<{ idAspek: string; skor: 0 | 1 | 2 | 3 | null; ket: string }>;
+}): Promise<AppDatabasePayload> {
+  const sb = getClient();
+  const now = todayIso();
+  const rows = params.items.map((it) => ({
+    id: cleanKey(it.idAspek),
+    id_aspek: it.idAspek,
+    skor: it.skor === null || it.skor === undefined ? null : Number(it.skor),
+    ket: (it.ket || '').trim(),
+    penilai: params.penilai,
+    tanggal_penilaian: params.tanggalPenilaian,
+    updated_at: now,
+  }));
+  const { error } = await sb.from('sadig_penilaian_kepsek').upsert(rows, { onConflict: 'id' });
+  if (error) throw new Error(error.message);
+  return fetchSupabaseState();
+}
+

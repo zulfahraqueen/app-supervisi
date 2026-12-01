@@ -1,6 +1,8 @@
 import type {
   AppDatabasePayload,
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   GuruRecord,
   KelengkapanBerkas,
   PengaturanSekolah,
@@ -292,7 +294,7 @@ export async function savePenilaianGas(params: {
   tahap: TahapSupervisi;
   items: Array<{
     idAspek: string;
-    skor: 1 | 2 | 3 | 4 | null;
+    skor: 1 | 2 | 3 | 4 | 5 | null;
     teksRefleksi?: string;
     catatan: string;
   }>;
@@ -382,3 +384,55 @@ export async function savePengaturanGas(input: PengaturanSekolah): Promise<AppDa
   }
   return res.data;
 }
+
+export async function saveAspekKepsekGas(
+  input: Partial<AspekKepsekItem>
+): Promise<AppDatabasePayload> {
+  const res = await callGasPost<AppDatabasePayload>(
+    'saveAspekKepsek',
+    input as Record<string, unknown>
+  );
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Gagal menyimpan instrumen Kepala Sekolah ke Spreadsheet.');
+  }
+  return res.data;
+}
+
+export async function deleteAspekKepsekGas(id: string): Promise<AppDatabasePayload> {
+  const res = await callGasPost<AppDatabasePayload>('deleteAspekKepsek', { id });
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Gagal menghapus instrumen Kepala Sekolah dari Spreadsheet.');
+  }
+  return res.data;
+}
+
+export async function seedAspekKepsekGas(): Promise<AppDatabasePayload> {
+  const res = await callGasPost<AppDatabasePayload>('seedAspekKepsek', {});
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Gagal memuat template PKKS 3 ke Spreadsheet.');
+  }
+  return res.data;
+}
+
+export async function saveBerkasKepsekGas(
+  items: Array<Pick<BerkasKepsekItem, 'idAspek' | 'linkDrive' | 'catatanKepsek'>>
+): Promise<AppDatabasePayload> {
+  const res = await callGasPost<AppDatabasePayload>('saveBerkasKepsek', { items });
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Gagal menyimpan berkas PKKS Kepala Sekolah ke Spreadsheet.');
+  }
+  return res.data;
+}
+
+export async function savePenilaianKepsekGas(params: {
+  penilai: string;
+  tanggalPenilaian: string;
+  items: Array<{ idAspek: string; skor: 0 | 1 | 2 | 3 | null; ket: string }>;
+}): Promise<AppDatabasePayload> {
+  const res = await callGasPost<AppDatabasePayload>('savePenilaianKepsek', params);
+  if (!res.success || !res.data) {
+    throw new Error(res.message || 'Gagal menyimpan penilaian PKKS Kepala Sekolah ke Spreadsheet.');
+  }
+  return res.data;
+}
+

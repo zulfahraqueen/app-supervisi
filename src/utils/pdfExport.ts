@@ -2,15 +2,25 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
   AspekItem,
+  AspekKepsekItem,
+  BerkasKepsekItem,
   CatatanTahap,
   GuruRecord,
   PengaturanSekolah,
   PenilaianItem,
+  PenilaianKepsekItem,
+  PkksSummary,
   RekapGuru,
   TahapSummary,
   TahapSupervisi,
 } from '../types';
-import { isGuruBK } from '../types';
+import {
+  BK_BAGIAN_SUBTITLES,
+  DEFAULT_PKKS_KOMPONEN,
+  groupAspekKepsek,
+  isGuruBK,
+  parseAspekDeskripsi,
+} from '../types';
 
 const DEFAULT_LEFT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 88">
   <path d="M40 4L72 16V44C72 64.5 56.5 78.5 40 84C23.5 78.5 8 64.5 8 44V16L40 4Z" fill="#0F172A" stroke="#B45309" stroke-width="3"/>
@@ -110,6 +120,387 @@ async function drawKopSurat(
   return lineY + 4.5;
 }
 
+async function exportSupakBkPdf(params: {
+  tahap: TahapSupervisi;
+  guru: GuruRecord;
+  aspekList: AspekItem[];
+  penilaianMap: Map<string, PenilaianItem>;
+  catatanTahap?: CatatanTahap;
+  pengaturan: PengaturanSekolah;
+  summary: TahapSummary;
+  bkFullMode?: boolean;
+  bkStartNumber?: number;
+}): Promise<void> {
+  const {
+    tahap,
+    guru,
+    aspekList,
+    penilaianMap,
+    catatanTahap,
+    pengaturan,
+    summary,
+    bkFullMode = false,
+    bkStartNumber = 1,
+  } = params;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 10;
+  const contentW = pageWidth - marginX * 2;
+
+  let y = await drawKopSurat(doc, pengaturan, pageWidth, marginX);
+
+  // Banner
+  const bannerHeight = 20;
+  doc.setFillColor(30, 58, 138);
+  doc.roundedRect(marginX, y, contentW, bannerHeight, 2, 2, 'F');
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.2);
+  doc.text(
+    'INSTRUMEN SUPERVISI ADMINISTRASI & AKADEMIK BIMBINGAN DAN KONSELING (BK)',
+    pageWidth / 2,
+    y + 5.5,
+    { align: 'center' }
+  );
+  doc.setFontSize(8.8);
+  doc.text(
+    '"LAYANAN BIMBINGAN DAN KONSELING KURIKULUM MERDEKA"',
+    pageWidth / 2,
+    y + 10,
+    { align: 'center' }
+  );
+  doc.setTextColor(125, 211, 252);
+  doc.setFontSize(8.2);
+  doc.text(
+    `SEMESTER ${pengaturan.semester} TAHUN PELAJARAN ${pengaturan.tahunPelajaran}`,
+    pageWidth / 2,
+    y + 14.3,
+    { align: 'center' }
+  );
+  const stageSubtitle = bkFullMode
+    ? '(BAGIAN I - V: INSTRUMEN SUPERVISI LENGKAP GURU BK)'
+    : tahap === 'Persiapan'
+    ? '(BAGIAN I & II: ADMINISTRASI PERENCANAAN & ASESMEN BK)'
+    : tahap === 'Pelaksanaan'
+    ? '(BAGIAN III & IV: PELAKSANAAN LAYANAN & KOLABORASI BK)'
+    : '(BAGIAN V: EVALUASI, PELAPORAN & PENGEMBANGAN PROFESIONAL)';
+  doc.text(stageSubtitle, pageWidth / 2, y + 18.2, { align: 'center' });
+
+  y += bannerHeight + 4;
+  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(8.5);
+
+  const colMid = pageWidth / 2 + 4;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nama Sekolah', marginX, y);
+  doc.text('Mata Pelajaran', colMid, y);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`: ${pengaturan.namaSekolah}`, marginX + 26, y);
+  doc.text(`: ${guru.mataPelajaran}`, colMid + 32, y);
+
+  y += 4.8;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Nama Guru BK', marginX, y);
+  doc.text('Tanggal Pelaksanaan', colMid, y);
+  doc.setFont('helvetica', 'normal');
+  const bkNameLines = doc.splitTextToSize(
+    `: ${guru.namaGuru}`,
+    colMid - (marginX + 26) - 4
+  ) as string[];
+  doc.text(bkNameLines, marginX + 26, y);
+  doc.text(`: ${guru.tanggalPelaksanaan || pengaturan.tanggalPelaksanaanUmum}`, colMid + 32, y);
+
+  y += bkNameLines.length * 4.2 + 0.4;
+  doc.setFontSize(8);
+  doc.text(`NIP. ${guru.nip || '-'}`, marginX + 28, y);
+  doc.setFontSize(8.5);
+
+  y += 5.5;
+
+  // Group items by BAGIAN
+  const grouped: Array<{ kelompok: string; items: Array<{ no: number; item: AspekItem }> }> = [];
+  aspekList.forEach((item, idx) => {
+    const no = bkStartNumber + idx;
+    const found = grouped.find((g) => g.kelompok === item.kelompok);
+    if (found) found.items.push({ no, item });
+    else grouped.push({ kelompok: item.kelompok, items: [{ no, item }] });
+  });
+
+  grouped.forEach((group, gIdx) => {
+    if (gIdx > 0 && y + 36 > pageHeight - 12) {
+      doc.addPage();
+      y = 14;
+    }
+
+    const subtitle = BK_BAGIAN_SUBTITLES[group.kelompok] || '';
+    const checkedCoords: Array<{ rowIndex: number; colIndex: number }> = [];
+    const bodyRows: Array<
+      Array<string | { content: string; colSpan?: number; styles?: Record<string, unknown> }>
+    > = [];
+
+    group.items.forEach(({ no, item }, rIdx) => {
+      const entry = penilaianMap.get(item.id);
+      const parsed = parseAspekDeskripsi(item.kategoriDeskripsi);
+      const aspekCell = parsed.indikator ? `${item.aspek}\n${parsed.indikator}` : item.aspek;
+      const buktiCell =
+        parsed.buktiFisik.length > 0 ? parsed.buktiFisik.map((b) => `• ${b}`).join('\n') : '-';
+      const skor = Number(entry?.skor || 0);
+
+      if (item.tipePenilaian === 'teks') {
+        bodyRows.push([
+          String(no),
+          aspekCell,
+          buktiCell,
+          { content: entry?.teksRefleksi || '-', colSpan: 5 },
+          entry?.catatan || '',
+        ]);
+      } else {
+        if (skor >= 1 && skor <= 5) {
+          checkedCoords.push({ rowIndex: rIdx, colIndex: 2 + skor });
+        }
+        bodyRows.push([
+          String(no),
+          aspekCell,
+          buktiCell,
+          '',
+          '',
+          '',
+          '',
+          '',
+          entry?.catatan || '',
+        ]);
+      }
+    });
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX },
+      head: [
+        [
+          {
+            content: subtitle ? `${group.kelompok}\n${subtitle}` : group.kelompok,
+            colSpan: 9,
+            styles: {
+              fillColor: [30, 58, 138],
+              textColor: [255, 255, 255],
+              fontStyle: 'bold',
+              halign: 'left',
+              fontSize: 7.8,
+              cellPadding: 2.2,
+            },
+          },
+        ],
+        [
+          { content: 'No', rowSpan: 2, styles: { valign: 'middle' } },
+          { content: 'Aspek Penilaian & Indikator', rowSpan: 2, styles: { valign: 'middle', halign: 'left' } },
+          { content: 'Bukti Fisik yang Diverifikasi', rowSpan: 2, styles: { valign: 'middle', halign: 'left' } },
+          { content: 'Skala Nilai', colSpan: 5 },
+          { content: 'Catatan\nSupervisor', rowSpan: 2, styles: { valign: 'middle' } },
+        ],
+        ['1', '2', '3', '4', '5'],
+      ],
+      body: bodyRows,
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: 7.2,
+        textColor: [15, 23, 42],
+        lineColor: [148, 163, 184],
+        lineWidth: 0.2,
+        cellPadding: 1.8,
+        valign: 'top',
+      },
+      headStyles: {
+        fillColor: [241, 245, 249],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 56 },
+        2: { cellWidth: 56 },
+        3: { cellWidth: 6, halign: 'center' },
+        4: { cellWidth: 6, halign: 'center' },
+        5: { cellWidth: 6, halign: 'center' },
+        6: { cellWidth: 6, halign: 'center' },
+        7: { cellWidth: 6, halign: 'center' },
+        8: { cellWidth: 40 },
+      },
+      didDrawCell: (hookData) => {
+        if (hookData.section === 'body') {
+          const isMatch = checkedCoords.some(
+            (c) => c.rowIndex === hookData.row.index && c.colIndex === hookData.column.index
+          );
+          if (isMatch) {
+            const cx = hookData.cell.x + hookData.cell.width / 2;
+            const cy = hookData.cell.y + hookData.cell.height / 2;
+            doc.setDrawColor(0, 0, 0);
+            doc.setLineWidth(0.5);
+            doc.line(cx - 1.4, cy + 0.1, cx - 0.3, cy + 1.3);
+            doc.line(cx - 0.3, cy + 1.3, cx + 1.7, cy - 1.3);
+          }
+        }
+      },
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    y = ((doc as any).lastAutoTable?.finalY ?? y + 30) + 4;
+  });
+
+  // REKAPITULASI PENILAIAN KINERJA SUPERVISI
+  const rekapBoxH = 34;
+  if (y + rekapBoxH > pageHeight - 10) {
+    doc.addPage();
+    y = 14;
+  }
+
+  doc.setDrawColor(30, 58, 138);
+  doc.setLineWidth(0.5);
+  doc.rect(marginX, y, contentW, rekapBoxH);
+  doc.setTextColor(30, 58, 138);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('REKAPITULASI PENILAIAN KINERJA SUPERVISI', marginX + 3, y + 5.5);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(8);
+  const hasAnyScore = summary.terisi > 0 && summary.nilai !== null;
+  doc.text(
+    `Total skor diperoleh : ${hasAnyScore ? summary.totalSkor : '________'} / ${summary.skorMaksimal}`,
+    marginX + 3,
+    y + 12.5
+  );
+  doc.text(
+    `Nilai Akhir (NA) : Total skor / ${summary.skorMaksimal} x 100 = ${hasAnyScore ? summary.nilai : '________'}`,
+    marginX + 3,
+    y + 19.5
+  );
+  doc.text(
+    `Kategori Kinerja : ${hasAnyScore ? summary.predikat : '____________________'}`,
+    marginX + 3,
+    y + 26.5
+  );
+
+  // Embedded Rentang Nilai table inside right half
+  autoTable(doc, {
+    startY: y + 4,
+    margin: { left: marginX + 94, right: marginX + 3 },
+    head: [['Rentang Nilai', 'Kategori', 'Keterangan']],
+    body: [
+      ['91 - 100', 'A (Sangat Baik)', 'Sangat Memenuhi Standar'],
+      ['76 - 90', 'B (Baik)', 'Memenuhi Standar'],
+      ['61 - 75', 'C (Cukup)', 'Cukup Memenuhi Standar'],
+      ['< 60', 'D (Kurang)', 'Perlu Pembinaan Khusus'],
+    ],
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 6.7,
+      textColor: [15, 23, 42],
+      lineColor: [148, 163, 184],
+      lineWidth: 0.2,
+      cellPadding: 1,
+    },
+    headStyles: {
+      fillColor: [219, 234, 254],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+      halign: 'center',
+    },
+    columnStyles: {
+      0: { cellWidth: 20, halign: 'center' },
+      1: { cellWidth: 30, halign: 'center' },
+      2: { cellWidth: 43 },
+    },
+  });
+
+  y += rekapBoxH + 5;
+
+  // CATATAN HASIL SUPERVISI KLINIS (POST-CONFERENCE)
+  const l1 = doc.splitTextToSize(catatanTahap?.masalah || '-', contentW - 8);
+  const l2 = doc.splitTextToSize(catatanTahap?.pemecahan || '-', contentW - 8);
+  const l3 = doc.splitTextToSize(catatanTahap?.rencanaTL || '-', contentW - 8);
+  const noteBoxH = 12 + (l1.length + l2.length + l3.length) * 4 + 18;
+
+  if (y + noteBoxH + 56 > pageHeight - 10) {
+    doc.addPage();
+    y = 14;
+  }
+
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(marginX, y, contentW, noteBoxH, 1.5, 1.5);
+  doc.setTextColor(30, 58, 138);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('CATATAN HASIL SUPERVISI KLINIS (POST-CONFERENCE)', marginX + 3, y + 6);
+  doc.setDrawColor(203, 213, 225);
+  doc.line(marginX + 3, y + 8, marginX + contentW - 3, y + 8);
+
+  let ny = y + 13;
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(7.8);
+
+  const drawNoteBlock = (title: string, lines: string[]) => {
+    doc.setFont('helvetica', 'bold');
+    doc.text(title, marginX + 3, ny);
+    ny += 4.2;
+    doc.setFont('helvetica', 'normal');
+    lines.forEach((line) => {
+      doc.text(line, marginX + 4, ny);
+      ny += 4;
+    });
+    ny += 2;
+  };
+
+  drawNoteBlock('1. Indikator yang Sudah Memadai / Kelebihan :', l1);
+  drawNoteBlock('2. Indikator yang Perlu Ditingkatkan / Kekurangan :', l2);
+  drawNoteBlock('3. Rencana Tindak Lanjut (Action Plan) Pembinaan :', l3);
+
+  y += noteBoxH + 10;
+
+  // SIGNATURES BK (3 positions)
+  const leftColX = marginX + contentW * 0.23;
+  const rightColX = marginX + contentW * 0.77;
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(8);
+  doc.setFont('helvetica', 'normal');
+  doc.text(pengaturan.tempatTanggalCetak, rightColX, y, { align: 'center' });
+  doc.setFont('helvetica', 'bold');
+  doc.text('Guru BK / Supervisee', leftColX, y + 4.5, { align: 'center' });
+  doc.text('Supervisor / Pengawas Sekolah', rightColX, y + 4.5, { align: 'center' });
+
+  y += 20;
+  doc.text(guru.namaGuru, leftColX, y, { align: 'center' });
+  doc.text(guru.supervisor || '-', rightColX, y, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.text(`NIP. ${guru.nip || '-'}`, leftColX, y + 4, { align: 'center' });
+  doc.text(`NIP. ${guru.nipSupervisor || '-'}`, rightColX, y + 4, { align: 'center' });
+
+  y += 11;
+  doc.setFont('helvetica', 'bold');
+  doc.text('Mengetahui,', pageWidth / 2, y, { align: 'center' });
+  doc.text('Kepala Sekolah', pageWidth / 2, y + 4.2, { align: 'center' });
+
+  y += 18;
+  doc.text(pengaturan.namaKepalaSekolah, pageWidth / 2, y, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.text(`NIP. ${pengaturan.nipKepalaSekolah}`, pageWidth / 2, y + 4, { align: 'center' });
+
+  const suffix = bkFullMode
+    ? 'instrumen_lengkap_bk'
+    : tahap === 'Persiapan'
+    ? 'nilai_persiapan_bk'
+    : tahap === 'Pelaksanaan'
+    ? 'nilai_pelaksanaan_bk'
+    : 'nilai_evaluasi_bk';
+  doc.save(`${guru.namaGuru}_${suffix}.pdf`);
+}
+
 export async function exportSupakPdf(params: {
   tahap: TahapSupervisi;
   guru: GuruRecord;
@@ -118,7 +509,13 @@ export async function exportSupakPdf(params: {
   catatanTahap?: CatatanTahap;
   pengaturan: PengaturanSekolah;
   summary: TahapSummary;
+  bkFullMode?: boolean;
+  bkStartNumber?: number;
 }): Promise<void> {
+  if (isGuruBK(params.guru.mataPelajaran)) {
+    return exportSupakBkPdf(params);
+  }
+
   const { tahap, guru, aspekList, penilaianMap, catatanTahap, pengaturan, summary } = params;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -127,7 +524,7 @@ export async function exportSupakPdf(params: {
 
   let y = await drawKopSurat(doc, pengaturan, pageWidth, marginX);
 
-  const isBK = isGuruBK(guru.mataPelajaran);
+  const isBK = false;
 
   // Banner SUPAK
   const bannerHeight = 20;
@@ -193,8 +590,17 @@ export async function exportSupakPdf(params: {
   doc.text('Nama Guru', marginX, y);
   doc.text('Tanggal Pelaksanaan', colMid, y);
   doc.setFont('helvetica', 'normal');
-  doc.text(`: ${guru.namaGuru} (NIP. ${guru.nip})`, marginX + 26, y);
+  const supakNameLines = doc.splitTextToSize(
+    `: ${guru.namaGuru}`,
+    colMid - (marginX + 26) - 4
+  ) as string[];
+  doc.text(supakNameLines, marginX + 26, y);
   doc.text(`: ${guru.tanggalPelaksanaan || pengaturan.tanggalPelaksanaanUmum}`, colMid + 32, y);
+
+  y += supakNameLines.length * 4.2 + 0.4;
+  doc.setFontSize(8);
+  doc.text(`NIP. ${guru.nip || '-'}`, marginX + 28, y);
+  doc.setFontSize(8.5);
 
   y += 5;
   doc.setFont('helvetica', 'bold');
@@ -600,18 +1006,28 @@ export async function exportRekapPdf(params: {
     y = 14;
   }
 
+  const hasBkInList = rekapList.some((r) => isGuruBK(r.guru.mataPelajaran));
   doc.setDrawColor(0, 0, 0);
   doc.setFillColor(248, 250, 252);
-  doc.rect(marginX, y, pageWidth - marginX * 2, 9, 'FD');
+  doc.rect(marginX, y, pageWidth - marginX * 2, hasBkInList ? 14 : 9, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.text(
     'Keterangan Rentang Nilai Kurikulum Merdeka: 86-100% = Amat Baik | 71-85% = Baik | 56-70% = Cukup | <= 55% = Kurang',
     marginX + 3,
-    y + 5.8
+    y + 5.5
   );
+  if (hasBkInList) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(
+      'Khusus Guru BK (Skala 1-5, Maks 105): 91-100 = A (Sangat Baik) | 76-90 = B (Baik) | 61-75 = C (Cukup) | < 60 = D (Kurang)',
+      marginX + 3,
+      y + 10.8
+    );
+  }
 
-  y += 14;
+  y += hasBkInList ? 19 : 14;
   const leftColX = marginX + (pageWidth - marginX * 2) * 0.25;
   const rightColX = marginX + (pageWidth - marginX * 2) * 0.75;
 
@@ -632,3 +1048,270 @@ export async function exportRekapPdf(params: {
 
   doc.save('Rekapitulasi_Hasil_Supervisi_SADIG.pdf');
 }
+
+export async function exportPkksKepsekPdf(params: {
+  aspekKepsek: AspekKepsekItem[];
+  berkasKepsek: BerkasKepsekItem[];
+  penilaianKepsek: PenilaianKepsekItem[];
+  pengaturan: PengaturanSekolah;
+  summary: PkksSummary;
+  tanggalPenilaian: string;
+  penilai: string;
+}): Promise<void> {
+  const {
+    aspekKepsek,
+    penilaianKepsek,
+    pengaturan,
+    summary,
+    tanggalPenilaian,
+    penilai,
+  } = params;
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+
+  let y = await drawKopSurat(doc, pengaturan, pageWidth, marginX);
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('INSTRUMEN', pageWidth / 2, y + 2, { align: 'center' });
+  doc.text('PENILAIAN KINERJA KEPALA SEKOLAH/MADRASAH', pageWidth / 2, y + 7, {
+    align: 'center',
+  });
+  y += 12;
+
+  doc.setFontSize(8.5);
+  const metaRows: Array<[string, string]> = [
+    ['Nama Kepala Sekolah', pengaturan.namaKepalaSekolah || '-'],
+    ['Nomor Induk Pegawai', pengaturan.nipKepalaSekolah || '-'],
+    ['Unit Kerja', pengaturan.namaSekolah || '-'],
+    ['Tanggal Penilaian', tanggalPenilaian || '-'],
+  ];
+  metaRows.forEach(([label, val]) => {
+    doc.setFont('helvetica', 'bold');
+    doc.text(label, marginX, y);
+    doc.text(':', marginX + 44, y);
+    doc.setFont('helvetica', 'normal');
+    doc.text(val, marginX + 47, y);
+    y += 4.5;
+  });
+
+  y += 2;
+  const groups = groupAspekKepsek(aspekKepsek);
+  const komponenTitle = groups[0]?.komponen || DEFAULT_PKKS_KOMPONEN;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text(komponenTitle, marginX, y);
+  y += 2.5;
+
+  const nilaiMap = new Map<string, PenilaianKepsekItem>();
+  penilaianKepsek.forEach((p) => nilaiMap.set(p.idAspek, p));
+
+  const rowScoreMap = new Map<number, number | null>();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const bodyRows: any[] = [];
+
+  groups.forEach((group, gIdx) => {
+    const groupKet =
+      group.items.map((it) => nilaiMap.get(it.id)?.ket || '').find((k) => k.trim().length > 0) ||
+      '';
+    const groupSkor = summary.perTugasScores[group.key] ?? 0;
+
+    group.items.forEach((item, iIdx) => {
+      const entry = nilaiMap.get(item.id);
+      const selected =
+        entry && entry.skor !== null && entry.skor !== undefined ? Number(entry.skor) : null;
+      const bodyRowIndex = bodyRows.length;
+      rowScoreMap.set(bodyRowIndex, selected);
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const row: any[] = [];
+      if (iIdx === 0) {
+        row.push({
+          content: String(group.noUrut),
+          rowSpan: group.items.length,
+          styles: { halign: 'center', valign: 'top', fontStyle: 'bold' },
+        });
+        row.push({
+          content: group.uraianTugas,
+          rowSpan: group.items.length,
+          styles: { halign: 'left', valign: 'top' },
+        });
+      }
+      row.push({
+        content: item.kodeBukti,
+        styles: { halign: 'center', valign: 'middle' },
+      });
+      row.push({
+        content: item.namaBukti,
+        styles: { halign: 'left', valign: 'middle' },
+      });
+      row.push({ content: '', styles: { halign: 'center', valign: 'middle' } });
+      row.push({ content: '', styles: { halign: 'center', valign: 'middle' } });
+      row.push({ content: '', styles: { halign: 'center', valign: 'middle' } });
+      row.push({ content: '', styles: { halign: 'center', valign: 'middle' } });
+
+      if (iIdx === 0) {
+        row.push({
+          content: String(groupSkor),
+          rowSpan: group.items.length,
+          styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 9 },
+        });
+        row.push({
+          content: groupKet,
+          rowSpan: group.items.length,
+          styles: { halign: 'left', valign: 'top', fontSize: 7.5 },
+        });
+      }
+      bodyRows.push(row);
+    });
+
+    if (gIdx < groups.length - 1) {
+      bodyRows.push([
+        {
+          content: '',
+          colSpan: 10,
+          styles: {
+            minCellHeight: 1.8,
+            cellPadding: 0,
+            fillColor: [248, 250, 252],
+          },
+        },
+      ]);
+    }
+  });
+
+  bodyRows.push([
+    {
+      content: 'Jumlah Skor',
+      colSpan: 8,
+      styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 9 },
+    },
+    {
+      content: String(summary.totalSkor),
+      styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 9.5 },
+    },
+    {
+      content: `Maks: ${summary.skorMaksimal}`,
+      styles: { halign: 'center', valign: 'middle', fontSize: 7.5 },
+    },
+  ]);
+
+  bodyRows.push([
+    {
+      content: 'Nilai = Jumlah skor : skor maksimal x 100',
+      colSpan: 8,
+      styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 9 },
+    },
+    {
+      content: summary.nilai !== null ? summary.nilai.toFixed(1) : '-',
+      styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 9.5 },
+    },
+    {
+      content: summary.predikat,
+      styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fontSize: 8 },
+    },
+  ]);
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: marginX, right: marginX },
+    head: [
+      [
+        { content: 'NO', rowSpan: 2, styles: { valign: 'middle' } },
+        { content: 'URAIAN TUGAS', rowSpan: 2, styles: { valign: 'middle' } },
+        {
+          content: 'BUKTI YANG TERIDENTIFIKASI\n(Beri tanda ceklis/silang, jika ada bukti)',
+          colSpan: 2,
+          rowSpan: 2,
+          styles: { valign: 'middle' },
+        },
+        { content: 'SKOR', colSpan: 4, styles: { valign: 'middle' } },
+        { content: 'JUMLAH\nSKOR', rowSpan: 2, styles: { valign: 'middle' } },
+        { content: 'KET', rowSpan: 2, styles: { valign: 'middle' } },
+      ],
+      ['0', '1', '2', '3'],
+    ],
+    body: bodyRows,
+    theme: 'grid',
+    styles: {
+      font: 'helvetica',
+      fontSize: 8,
+      textColor: [0, 0, 0],
+      lineColor: [0, 0, 0],
+      lineWidth: 0.25,
+      cellPadding: 1.8,
+      overflow: 'linebreak',
+    },
+    headStyles: {
+      fillColor: [204, 255, 204],
+      textColor: [0, 0, 0],
+      fontStyle: 'bold',
+      halign: 'center',
+      valign: 'middle',
+      lineColor: [0, 0, 0],
+      lineWidth: 0.25,
+    },
+    columnStyles: {
+      0: { cellWidth: 9 },
+      1: { cellWidth: 46 },
+      2: { cellWidth: 7 },
+      3: { cellWidth: 64 },
+      4: { cellWidth: 6.5 },
+      5: { cellWidth: 6.5 },
+      6: { cellWidth: 6.5 },
+      7: { cellWidth: 6.5 },
+      8: { cellWidth: 15 },
+      9: { cellWidth: 19 },
+    },
+    didDrawCell: (hookData) => {
+      if (hookData.section !== 'body') return;
+      const col = hookData.column.index;
+      if (col < 4 || col > 7) return;
+      const selected = rowScoreMap.get(hookData.row.index);
+      if (selected === undefined || selected === null) return;
+      const scoreVal = col - 4;
+      if (selected === scoreVal) {
+        const cx = hookData.cell.x + hookData.cell.width / 2;
+        const cy = hookData.cell.y + hookData.cell.height / 2;
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.5);
+        doc.line(cx - 1.5, cy + 0.1, cx - 0.3, cy + 1.3);
+        doc.line(cx - 0.3, cy + 1.3, cx + 1.8, cy - 1.3);
+        doc.setLineWidth(0.25);
+      }
+    },
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  y = ((doc as any).lastAutoTable?.finalY ?? y + 50) + 8;
+  if (y + 34 > pageHeight - 10) {
+    doc.addPage();
+    y = 18;
+  }
+
+  const leftColX = marginX + (pageWidth - marginX * 2) * 0.25;
+  const rightColX = marginX + (pageWidth - marginX * 2) * 0.75;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text('Mengetahui,', leftColX, y, { align: 'center' });
+  doc.text(pengaturan.tempatTanggalCetak || '', rightColX, y, { align: 'center' });
+  doc.text('Kepala Sekolah,', leftColX, y + 4.5, { align: 'center' });
+  doc.text('Pengawas Sekolah / Penilai,', rightColX, y + 4.5, { align: 'center' });
+
+  y += 20;
+  doc.setFont('helvetica', 'bold');
+  doc.text(pengaturan.namaKepalaSekolah || '-', leftColX, y, { align: 'center' });
+  doc.text(penilai || pengaturan.namaPengawasSekolah || '-', rightColX, y, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.text(`NIP. ${pengaturan.nipKepalaSekolah || '-'}`, leftColX, y + 4.5, { align: 'center' });
+  doc.text(`NIP. ${pengaturan.nipPengawas || '-'}`, rightColX, y + 4.5, { align: 'center' });
+
+  const safeName = (pengaturan.namaKepalaSekolah || 'Kepala_Sekolah').replace(/[^a-zA-Z0-9_-]/g, '_');
+  doc.save(`PKKS_Kepala_Sekolah_${safeName}.pdf`);
+}
+

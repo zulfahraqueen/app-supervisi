@@ -43,6 +43,7 @@ import { ApprovalKepsekView } from './components/ApprovalKepsekView';
 import { GuruWorkspaceView } from './components/GuruWorkspaceView';
 import { AdminMasterViews } from './components/AdminMasterViews';
 import { RekapHasilView } from './components/RekapHasilView';
+import { PkksKepsekView } from './components/PkksKepsekView';
 import { SchoolLogoBadge } from './components/SchoolCrest';
 
 interface NavMenuItem {
@@ -74,6 +75,7 @@ function getMenusForRole(role: UserRole): NavMenuItem[] {
         { id: 'guru', label: 'Data Guru', icon: Users },
         { id: 'aspek', label: 'Data Aspek', icon: ListChecks },
         { id: 'poinBerkas', label: 'Poin Periksa Berkas', icon: FileCheck2 },
+        { id: 'instrumenKepsek', label: 'Instrumen Kepsek', icon: ClipboardCheck },
         { id: 'nilaiPersiapan', label: 'Nilai Persiapan', icon: FileSpreadsheet },
         { id: 'nilaiPelaksanaan', label: 'Nilai Pelaksanaan', icon: FileSignature },
         { id: 'nilaiEvaluasi', label: 'Nilai Evaluasi', icon: ClipboardList },
@@ -85,12 +87,14 @@ function getMenusForRole(role: UserRole): NavMenuItem[] {
       return [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
         { id: 'monitoring', label: 'Monitoring Berkas', icon: FileCheck2 },
+        { id: 'penilaianKepsek', label: 'Penilaian Kepsek', icon: Award },
         { id: 'rekapHasil', label: 'Rekapitulasi Hasil', icon: BarChart3 },
       ];
     case 'Kepala Sekolah':
       return [
         { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
         { id: 'persetujuan', label: 'Persetujuan Berkas', icon: FileCheck2 },
+        { id: 'uploadBerkasKepsek', label: 'Upload Berkas', icon: Upload },
         { id: 'rekapHasil', label: 'Rekapitulasi Hasil', icon: BarChart3 },
       ];
     case 'Pengawas Supervisi':
@@ -594,6 +598,7 @@ export default function App() {
               {(resolvedSection === 'guru' ||
                 resolvedSection === 'aspek' ||
                 resolvedSection === 'poinBerkas' ||
+                resolvedSection === 'instrumenKepsek' ||
                 resolvedSection === 'users' ||
                 resolvedSection === 'settings') && (
                 <AdminMasterViews
@@ -614,11 +619,33 @@ export default function App() {
                 />
               )}
 
+              {resolvedSection === 'uploadBerkasKepsek' && (
+                <PkksKepsekView
+                  mode="upload"
+                  data={data}
+                  currentUser={effectiveUser}
+                  ownerUid={ownerUid}
+                  onDataSaved={handleActionSuccess}
+                  onError={handleMutationError}
+                />
+              )}
+
               {resolvedSection === 'monitoring' && (
                 <ApprovalKepsekView
                   mode="pengawas"
                   data={data}
                   onActionSuccess={handleActionSuccess}
+                  onError={handleMutationError}
+                />
+              )}
+
+              {resolvedSection === 'penilaianKepsek' && (
+                <PkksKepsekView
+                  mode="nilai"
+                  data={data}
+                  currentUser={effectiveUser}
+                  ownerUid={ownerUid}
+                  onDataSaved={handleActionSuccess}
                   onError={handleMutationError}
                 />
               )}

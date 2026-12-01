@@ -12,7 +12,7 @@
  *   (Ada / Tidak Ada) oleh Kepala Sekolah.
  * - Mendukung instrumen berbeda berdasarkan role mata pelajaran:
  *   Umum vs Bimbingan dan Konseling (BK).
- * - Mendukung tipe penilaian skor (1-4) & teks (Dialog Refleksi / Sarpras BK).
+ * - Mendukung tipe penilaian skor (1-4 untuk Umum, 1-5 untuk BK) & teks (Dialog Refleksi).
  * - Mendukung logo kop surat berukuran besar (auto-chunking agar aman dari
  *   batas 50.000 karakter/sel Google Sheets).
  * - Kompatibel dengan fetch() browser tanpa error CORS preflight.
@@ -33,6 +33,9 @@ var SHEETS = {
   CATATAN_TAHAP: 'CatatanTahap',
   PENGATURAN: 'Pengaturan',
   REKAP: 'Rekap',
+  ASPEK_KEPSEK: 'AspekKepsek',
+  BERKAS_KEPSEK: 'BerkasKepsek',
+  PENILAIAN_KEPSEK: 'PenilaianKepsek',
 };
 
 var HEADERS = {
@@ -107,6 +110,9 @@ var HEADERS = {
     'predikatAkhir',
     'sudahLengkap',
   ],
+  AspekKepsek: ['id', 'komponen', 'noUrut', 'uraianTugas', 'kodeBukti', 'namaBukti', 'orderIndex'],
+  BerkasKepsek: ['id', 'idAspek', 'linkDrive', 'catatanKepsek', 'updatedAt'],
+  PenilaianKepsek: ['id', 'idAspek', 'skor', 'ket', 'penilai', 'tanggalPenilaian', 'updatedAt'],
 };
 
 var MAX_CELL_CHARS = 45000;
@@ -121,6 +127,7 @@ function onOpen() {
     .addItem('Inisialisasi / Perbarui Struktur Sheet (Aman)', 'setupDatabase')
     .addItem('Tambahkan Poin Berkas Bawaan yang Belum Ada', 'menuSeedPoinBerkas')
     .addItem('Tambahkan Template Aspek BK yang Belum Ada', 'menuSeedBkAspects')
+    .addItem('Tambahkan Template Instrumen PKKS 3 yang Belum Ada', 'menuSeedAspekKepsek')
     .addItem('Hitung Ulang Sheet Rekap', 'menuRebuildRekap')
     .addToUi();
 }
@@ -241,6 +248,16 @@ function setupDatabaseInternal_(ss) {
     writeObjectsToSheet_(ss, SHEETS.POIN_BERKAS, HEADERS[SHEETS.POIN_BERKAS], seed.poinBerkas);
   }
 
+  var aspekKepsekSheet = ss.getSheetByName(SHEETS.ASPEK_KEPSEK);
+  if (aspekKepsekSheet && aspekKepsekSheet.getLastRow() <= 1) {
+    writeObjectsToSheet_(
+      ss,
+      SHEETS.ASPEK_KEPSEK,
+      HEADERS[SHEETS.ASPEK_KEPSEK],
+      seed.aspekKepsek
+    );
+  }
+
   var aspekSheet = ss.getSheetByName(SHEETS.ASPEK);
   if (aspekSheet.getLastRow() <= 1) {
     writeObjectsToSheet_(ss, SHEETS.ASPEK, HEADERS[SHEETS.ASPEK], seed.aspek);
@@ -327,6 +344,25 @@ function menuSeedBkAspects() {
   }
 }
 
+function menuSeedAspekKepsek() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var ss = getSpreadsheet_();
+    ensureAllSheetsExist_(ss);
+    var added = seedAspekKepsekInternal_(ss);
+    try {
+      SpreadsheetApp.getUi().alert(
+        added > 0
+          ? added + ' butir instrumen PKKS 3 berhasil ditambahkan ke sheet AspekKepsek.'
+          : 'Seluruh template instrumen PKKS 3 sudah tersedia di sheet AspekKepsek.'
+      );
+    } catch (e) {}
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function menuRebuildRekap() {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
@@ -346,6 +382,7 @@ function ensureAllSheetsExist_(ss) {
   var pengSheet = ss.getSheetByName(SHEETS.PENGATURAN);
   var userSheet = ss.getSheetByName(SHEETS.USERS);
   var poinSheetExisted = !!ss.getSheetByName(SHEETS.POIN_BERKAS);
+  var aspekKepsekExisted = !!ss.getSheetByName(SHEETS.ASPEK_KEPSEK);
   var needInitialSeed =
     !pengSheet || pengSheet.getLastRow() <= 1 || !userSheet || userSheet.getLastRow() <= 1;
 
@@ -356,14 +393,23 @@ function ensureAllSheetsExist_(ss) {
 
   if (needInitialSeed) {
     setupDatabaseInternal_(ss);
-  } else if (!poinSheetExisted) {
-    // Migrasi otomatis Spreadsheet lama yang belum memiliki sheet PoinBerkas
-    writeObjectsToSheet_(
-      ss,
-      SHEETS.POIN_BERKAS,
-      HEADERS[SHEETS.POIN_BERKAS],
-      getDefaultPoinBerkas_()
-    );
+  } else {
+    if (!poinSheetExisted) {
+      writeObjectsToSheet_(
+        ss,
+        SHEETS.POIN_BERKAS,
+        HEADERS[SHEETS.POIN_BERKAS],
+        getDefaultPoinBerkas_()
+      );
+    }
+    if (!aspekKepsekExisted) {
+      writeObjectsToSheet_(
+        ss,
+        SHEETS.ASPEK_KEPSEK,
+        HEADERS[SHEETS.ASPEK_KEPSEK],
+        getDefaultAspekKepsek_()
+      );
+    }
   }
 }
 
@@ -503,6 +549,21 @@ function doPost(e) {
 
       case 'savePengaturan':
         return jsonResponse_(handleSavePengaturan_(ss, data));
+
+      case 'saveAspekKepsek':
+        return jsonResponse_(handleSaveAspekKepsek_(ss, data));
+
+      case 'deleteAspekKepsek':
+        return jsonResponse_(handleDeleteAspekKepsek_(ss, data));
+
+      case 'seedAspekKepsek':
+        return jsonResponse_(handleSeedAspekKepsek_(ss));
+
+      case 'saveBerkasKepsek':
+        return jsonResponse_(handleSaveBerkasKepsek_(ss, data));
+
+      case 'savePenilaianKepsek':
+        return jsonResponse_(handleSavePenilaianKepsek_(ss, data));
 
       case 'syncRekap':
         syncRekapSheet_(ss);
@@ -990,6 +1051,220 @@ function handleDeletePoinBerkas_(ss, input) {
   };
 }
 
+function seedAspekKepsekInternal_(ss) {
+  var list = readAspekKepsek_(ss);
+  var existingIds = {};
+  list.forEach(function (item) {
+    existingIds[item.id] = true;
+  });
+
+  var defaults = getDefaultAspekKepsek_();
+  var added = 0;
+  defaults.forEach(function (item) {
+    if (!existingIds[item.id]) {
+      list.push(item);
+      added++;
+    }
+  });
+
+  if (added > 0) {
+    list.sort(function (a, b) {
+      if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+      return Number(a.orderIndex || 0) - Number(b.orderIndex || 0);
+    });
+    writeObjectsToSheet_(ss, SHEETS.ASPEK_KEPSEK, HEADERS[SHEETS.ASPEK_KEPSEK], list);
+  }
+  return added;
+}
+
+function handleSeedAspekKepsek_(ss) {
+  var added = seedAspekKepsekInternal_(ss);
+  return {
+    success: true,
+    message:
+      added > 0
+        ? added + ' butir instrumen PKKS 3 berhasil dimuat.'
+        : 'Seluruh instrumen PKKS 3 sudah tersedia.',
+    data: buildFullStatePayload_(ss),
+  };
+}
+
+function handleSaveAspekKepsek_(ss, input) {
+  var idInput = String(input.id || '').trim();
+  var komponen = String(input.komponen || '').trim() || 'Komponen 3 : Supervisi Kepada Guru dan Tenaga Kependidikan (PKKS 3)';
+  var noUrut = Number(input.noUrut || 1);
+  var uraianTugas = String(input.uraianTugas || '').trim();
+  var kodeBukti = String(input.kodeBukti || 'a').trim();
+  var namaBukti = String(input.namaBukti || '').trim();
+
+  if (!uraianTugas || !namaBukti) {
+    return { success: false, message: 'Uraian tugas dan nama bukti fisik wajib diisi.' };
+  }
+
+  var list = readAspekKepsek_(ss);
+  if (idInput) {
+    var idx = findIndexByField_(list, 'id', idInput);
+    if (idx === -1) {
+      return { success: false, message: 'Butir instrumen PKKS tidak ditemukan.' };
+    }
+    list[idx].komponen = komponen;
+    list[idx].noUrut = noUrut;
+    list[idx].uraianTugas = uraianTugas;
+    list[idx].kodeBukti = kodeBukti;
+    list[idx].namaBukti = namaBukti;
+    if (input.orderIndex !== undefined && input.orderIndex !== '') {
+      list[idx].orderIndex = Number(input.orderIndex);
+    }
+  } else {
+    var maxOrder = list.reduce(function (m, a) {
+      return Math.max(m, Number(a.orderIndex || 0));
+    }, list.length);
+    list.push({
+      id: 'PKKS_' + String(new Date().getTime()).slice(-6),
+      komponen: komponen,
+      noUrut: noUrut,
+      uraianTugas: uraianTugas,
+      kodeBukti: kodeBukti,
+      namaBukti: namaBukti,
+      orderIndex:
+        input.orderIndex !== undefined && input.orderIndex !== ''
+          ? Number(input.orderIndex)
+          : maxOrder + 1,
+    });
+  }
+
+  list.sort(function (a, b) {
+    if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+    return Number(a.orderIndex || 0) - Number(b.orderIndex || 0);
+  });
+  writeObjectsToSheet_(ss, SHEETS.ASPEK_KEPSEK, HEADERS[SHEETS.ASPEK_KEPSEK], list);
+
+  return {
+    success: true,
+    message: 'Instrumen PKKS Kepala Sekolah berhasil disimpan.',
+    data: buildFullStatePayload_(ss),
+  };
+}
+
+function handleDeleteAspekKepsek_(ss, input) {
+  var id = String(input.id || '').trim();
+  if (!id) {
+    return { success: false, message: 'ID instrumen PKKS wajib disertakan.' };
+  }
+
+  var list = readAspekKepsek_(ss).filter(function (a) {
+    return a.id !== id;
+  });
+  writeObjectsToSheet_(ss, SHEETS.ASPEK_KEPSEK, HEADERS[SHEETS.ASPEK_KEPSEK], list);
+
+  var berkasList = readBerkasKepsek_(ss).filter(function (b) {
+    return b.idAspek !== id;
+  });
+  writeObjectsToSheet_(ss, SHEETS.BERKAS_KEPSEK, HEADERS[SHEETS.BERKAS_KEPSEK], berkasList);
+
+  var penList = readPenilaianKepsek_(ss).filter(function (p) {
+    return p.idAspek !== id;
+  });
+  writeObjectsToSheet_(ss, SHEETS.PENILAIAN_KEPSEK, HEADERS[SHEETS.PENILAIAN_KEPSEK], penList);
+
+  return {
+    success: true,
+    message: 'Butir instrumen PKKS berhasil dihapus.',
+    data: buildFullStatePayload_(ss),
+  };
+}
+
+function handleSaveBerkasKepsek_(ss, input) {
+  var items = Array.isArray(input.items) ? input.items : [];
+  var existing = readBerkasKepsek_(ss);
+  var map = {};
+  existing.forEach(function (b) {
+    map[b.idAspek] = b;
+  });
+
+  var nowIso = todayIso_();
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var idAspek = String(it.idAspek || '').trim();
+    if (!idAspek) continue;
+    var link = String(it.linkDrive || '').trim();
+    if (link && !/^https?:\/\//i.test(link)) {
+      return {
+        success: false,
+        message: 'Tautan bukti (' + idAspek + ') harus diawali http:// atau https://.',
+      };
+    }
+    map[idAspek] = {
+      id: idAspek,
+      idAspek: idAspek,
+      linkDrive: link,
+      catatanKepsek: String(it.catatanKepsek || '').trim(),
+      updatedAt: nowIso,
+    };
+  }
+
+  var out = Object.keys(map).map(function (k) {
+    return map[k];
+  });
+  writeObjectsToSheet_(ss, SHEETS.BERKAS_KEPSEK, HEADERS[SHEETS.BERKAS_KEPSEK], out);
+
+  return {
+    success: true,
+    message: 'Berkas bukti PKKS Kepala Sekolah berhasil disimpan.',
+    data: buildFullStatePayload_(ss),
+  };
+}
+
+function handleSavePenilaianKepsek_(ss, input) {
+  var items = Array.isArray(input.items) ? input.items : [];
+  var penilai = String(input.penilai || 'Pengawas Sekolah').trim();
+  var tgl = String(input.tanggalPenilaian || todayIso_()).trim();
+  var existing = readPenilaianKepsek_(ss);
+  var map = {};
+  existing.forEach(function (p) {
+    map[p.idAspek] = p;
+  });
+
+  var nowIso = todayIso_();
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i];
+    var idAspek = String(it.idAspek || '').trim();
+    if (!idAspek) continue;
+    var skorRaw = it.skor;
+    var skorVal = '';
+    if (skorRaw !== null && skorRaw !== undefined && skorRaw !== '') {
+      var n = Number(skorRaw);
+      if ([0, 1, 2, 3].indexOf(n) === -1) {
+        return {
+          success: false,
+          message: 'Skor PKKS untuk ' + idAspek + ' harus bernilai 0, 1, 2, atau 3.',
+        };
+      }
+      skorVal = n;
+    }
+    map[idAspek] = {
+      id: idAspek,
+      idAspek: idAspek,
+      skor: skorVal,
+      ket: String(it.ket || '').trim(),
+      penilai: penilai,
+      tanggalPenilaian: tgl,
+      updatedAt: nowIso,
+    };
+  }
+
+  var out = Object.keys(map).map(function (k) {
+    return map[k];
+  });
+  writeObjectsToSheet_(ss, SHEETS.PENILAIAN_KEPSEK, HEADERS[SHEETS.PENILAIAN_KEPSEK], out);
+
+  return {
+    success: true,
+    message: 'Penilaian PKKS Kepala Sekolah berhasil disimpan.',
+    data: buildFullStatePayload_(ss),
+  };
+}
+
 function handleSavePenilaian_(ss, input) {
   var tahap = String(input.tahap || '').trim();
   if (['Persiapan', 'Pelaksanaan', 'Evaluasi'].indexOf(tahap) === -1) {
@@ -1036,6 +1311,9 @@ function handleSavePenilaian_(ss, input) {
     return !(sameGuru && p.tahap === tahap);
   });
 
+  var isBK = isGuruBK_(guru.mataPelajaran);
+  var validScores = isBK ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+
   items.forEach(function (item) {
     var idAspek = String(item.idAspek || '').trim();
     if (!idAspek) return;
@@ -1046,7 +1324,7 @@ function handleSavePenilaian_(ss, input) {
 
     if (!isText) {
       var n = Number(item.skor);
-      if ([1, 2, 3, 4].indexOf(n) !== -1) {
+      if (validScores.indexOf(n) !== -1) {
         skorVal = n;
       }
     }
@@ -1175,39 +1453,59 @@ function handleSaveAspek_(ss, input) {
 }
 
 function handleSeedBkAspek_(ss) {
-  var added = seedBkAspectsInternal_(ss);
+  var updatedOrAdded = seedBkAspectsInternal_(ss);
   syncRekapSheet_(ss);
   return {
     success: true,
-    added: added,
+    added: updatedOrAdded,
     message:
-      added > 0
-        ? added + ' butir instrumen Administrasi BK berhasil ditambahkan.'
-        : 'Seluruh butir instrumen Administrasi BK sudah tersedia.',
+      updatedOrAdded > 0
+        ? updatedOrAdded + ' butir instrumen BK (21 indikator, skala 1–5) berhasil diperbarui.'
+        : 'Seluruh 21 butir instrumen BK sudah sesuai template terbaru.',
     data: buildFullStatePayload_(ss),
   };
 }
 
 function seedBkAspectsInternal_(ss) {
-  var allAspek = readAspek_(ss);
-  var existingIds = {};
-  allAspek.forEach(function (a) {
-    existingIds[a.id] = true;
+  var obsoleteIds = ['BK_E6', 'BK_E7'];
+  var rawAspek = readAspek_(ss);
+  var allAspek = rawAspek.filter(function (a) {
+    return obsoleteIds.indexOf(a.id) === -1;
+  });
+  var changed = allAspek.length !== rawAspek.length ? 1 : 0;
+
+  var indexMap = {};
+  allAspek.forEach(function (a, idx) {
+    indexMap[a.id] = idx;
   });
 
   var bkDefaults = getDefaultBkAllAspek_();
-  var added = 0;
   bkDefaults.forEach(function (item) {
-    if (!existingIds[item.id]) {
+    var existingIdx = indexMap[item.id];
+    if (existingIdx !== undefined) {
+      var cur = allAspek[existingIdx];
+      if (
+        cur.tahap !== item.tahap ||
+        cur.kelompok !== item.kelompok ||
+        cur.aspek !== item.aspek ||
+        cur.kategoriDeskripsi !== item.kategoriDeskripsi ||
+        cur.tipePenilaian !== item.tipePenilaian ||
+        cur.targetMapel !== item.targetMapel ||
+        Number(cur.orderIndex || 0) !== Number(item.orderIndex || 0)
+      ) {
+        allAspek[existingIdx] = item;
+        changed++;
+      }
+    } else {
       allAspek.push(item);
-      added++;
+      changed++;
     }
   });
 
-  if (added > 0) {
+  if (changed > 0) {
     writeObjectsToSheet_(ss, SHEETS.ASPEK, HEADERS[SHEETS.ASPEK], allAspek);
   }
-  return added;
+  return changed;
 }
 
 function handleDeleteAspek_(ss, input) {
@@ -1540,7 +1838,7 @@ function readPenilaian_(ss) {
       nipGuru: r.nipGuru || '',
       idAspek: r.idAspek || '',
       tahap: r.tahap || 'Persiapan',
-      skor: r.skor !== '' && !isNaN(skorNum) && skorNum >= 1 && skorNum <= 4 ? skorNum : null,
+      skor: r.skor !== '' && !isNaN(skorNum) && skorNum >= 1 && skorNum <= 5 ? skorNum : null,
       teksRefleksi: r.teksRefleksi || '',
       catatan: r.catatan || '',
       penilai: r.penilai || '',
@@ -1551,6 +1849,57 @@ function readPenilaian_(ss) {
 
 function readCatatanTahap_(ss) {
   return readSheetObjects_(ss, SHEETS.CATATAN_TAHAP, HEADERS[SHEETS.CATATAN_TAHAP]);
+}
+
+function readAspekKepsek_(ss) {
+  var rows = readSheetObjects_(ss, SHEETS.ASPEK_KEPSEK, HEADERS[SHEETS.ASPEK_KEPSEK]);
+  return rows
+    .map(function (r) {
+      return {
+        id: String(r.id || '').trim(),
+        komponen:
+          String(r.komponen || '').trim() ||
+          'Komponen 3 : Supervisi Kepada Guru dan Tenaga Kependidikan (PKKS 3)',
+        noUrut: Number(r.noUrut || 1),
+        uraianTugas: String(r.uraianTugas || ''),
+        kodeBukti: String(r.kodeBukti || 'a'),
+        namaBukti: String(r.namaBukti || ''),
+        orderIndex: Number(r.orderIndex || 0),
+      };
+    })
+    .sort(function (a, b) {
+      if (a.noUrut !== b.noUrut) return a.noUrut - b.noUrut;
+      return a.orderIndex - b.orderIndex;
+    });
+}
+
+function readBerkasKepsek_(ss) {
+  var rows = readSheetObjects_(ss, SHEETS.BERKAS_KEPSEK, HEADERS[SHEETS.BERKAS_KEPSEK]);
+  return rows.map(function (r) {
+    return {
+      id: String(r.id || r.idAspek || '').trim(),
+      idAspek: String(r.idAspek || r.id || '').trim(),
+      linkDrive: String(r.linkDrive || ''),
+      catatanKepsek: String(r.catatanKepsek || ''),
+      updatedAt: String(r.updatedAt || ''),
+    };
+  });
+}
+
+function readPenilaianKepsek_(ss) {
+  var rows = readSheetObjects_(ss, SHEETS.PENILAIAN_KEPSEK, HEADERS[SHEETS.PENILAIAN_KEPSEK]);
+  return rows.map(function (r) {
+    var skorNum = Number(r.skor);
+    return {
+      id: String(r.id || r.idAspek || '').trim(),
+      idAspek: String(r.idAspek || r.id || '').trim(),
+      skor: r.skor !== '' && !isNaN(skorNum) && skorNum >= 0 && skorNum <= 3 ? skorNum : null,
+      ket: String(r.ket || ''),
+      penilai: String(r.penilai || ''),
+      tanggalPenilaian: String(r.tanggalPenilaian || ''),
+      updatedAt: String(r.updatedAt || ''),
+    };
+  });
 }
 
 function readPengaturanObj_(ss) {
@@ -1642,11 +1991,23 @@ function resolveAspekTargetMapel_(item) {
 }
 
 function getAspekForGuru_(stageAspekList, tahap, mataPelajaran) {
+  var legacySignatures = [
+    'Asesmen Kebutuhan (Analisis AKPD/AUM)',
+    'Jurnal/Buku Harian Guru BK',
+    'Evaluasi Proses',
+  ];
   if (isGuruBK_(mataPelajaran)) {
     var dbBk = stageAspekList.filter(function (a) {
       return resolveAspekTargetMapel_(a) === 'BK';
     });
-    if (dbBk.length > 0) return dbBk;
+    var isLegacyStage = dbBk.some(function (a) {
+      return (
+        a.id === 'BK_E6' ||
+        a.id === 'BK_E7' ||
+        legacySignatures.indexOf(a.aspek) !== -1
+      );
+    });
+    if (dbBk.length > 0 && !isLegacyStage) return dbBk;
     return getDefaultBkAllAspek_().filter(function (a) {
       return a.tahap === tahap;
     });
@@ -1664,7 +2025,19 @@ function hitungPredikat_(nilai) {
   return 'Kurang';
 }
 
-function computeTahapSummary_(nipGuru, tahap, aspekList, penilaianList) {
+function hitungPredikatBk_(nilai) {
+  if (nilai === null || nilai === undefined || isNaN(nilai)) return 'Belum Dinilai';
+  if (nilai >= 91) return 'A (Sangat Baik)';
+  if (nilai >= 76) return 'B (Baik)';
+  if (nilai >= 61) return 'C (Cukup)';
+  return 'D (Kurang)';
+}
+
+function computeTahapSummary_(nipGuru, tahap, aspekList, penilaianList, mataPelajaran) {
+  var isBK = isGuruBK_(mataPelajaran);
+  var maxScale = isBK ? 5 : 4;
+  var validScores = isBK ? [1, 2, 3, 4, 5] : [1, 2, 3, 4];
+
   var jumlahAspek = aspekList.length;
   var numericAspeks = aspekList.filter(function (a) {
     return a.tipePenilaian !== 'teks';
@@ -1700,14 +2073,14 @@ function computeTahapSummary_(nipGuru, tahap, aspekList, penilaianList) {
       if (entry.teksRefleksi && String(entry.teksRefleksi).trim().length > 0) {
         terisi++;
       }
-    } else if (entry.skor && [1, 2, 3, 4].indexOf(Number(entry.skor)) !== -1) {
+    } else if (entry.skor && validScores.indexOf(Number(entry.skor)) !== -1) {
       terisi++;
       numericFilled++;
       totalSkor += Number(entry.skor);
     }
   });
 
-  var skorMaksimal = numericAspeks.length * 4;
+  var skorMaksimal = numericAspeks.length * maxScale;
   var nilai =
     skorMaksimal > 0 && numericFilled > 0
       ? Number(((totalSkor / skorMaksimal) * 100).toFixed(1))
@@ -1718,6 +2091,8 @@ function computeTahapSummary_(nipGuru, tahap, aspekList, penilaianList) {
       ? terisi > 0
         ? 'Tuntas (Dialog Refleksi)'
         : 'Belum Diisi'
+      : isBK
+      ? hitungPredikatBk_(nilai)
       : hitungPredikat_(nilai);
 
   return {
@@ -1733,27 +2108,44 @@ function computeTahapSummary_(nipGuru, tahap, aspekList, penilaianList) {
 
 function buildRekap_(guruList, aspekPersiapan, aspekPelaksanaan, aspekEvaluasi, penilaianList) {
   return guruList.map(function (g) {
+    var isBK = isGuruBK_(g.mataPelajaran);
     var persiapanList = getAspekForGuru_(aspekPersiapan, 'Persiapan', g.mataPelajaran);
     var pelaksanaanList = getAspekForGuru_(aspekPelaksanaan, 'Pelaksanaan', g.mataPelajaran);
     var evaluasiList = getAspekForGuru_(aspekEvaluasi, 'Evaluasi', g.mataPelajaran);
 
-    var persiapan = computeTahapSummary_(g.nip, 'Persiapan', persiapanList, penilaianList);
-    var pelaksanaan = computeTahapSummary_(g.nip, 'Pelaksanaan', pelaksanaanList, penilaianList);
-    var evaluasi = computeTahapSummary_(g.nip, 'Evaluasi', evaluasiList, penilaianList);
+    var persiapan = computeTahapSummary_(g.nip, 'Persiapan', persiapanList, penilaianList, g.mataPelajaran);
+    var pelaksanaan = computeTahapSummary_(g.nip, 'Pelaksanaan', pelaksanaanList, penilaianList, g.mataPelajaran);
+    var evaluasi = computeTahapSummary_(g.nip, 'Evaluasi', evaluasiList, penilaianList, g.mataPelajaran);
 
-    var availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(function (n) {
-      return n !== null;
-    });
-    var nilaiRata =
-      availableScores.length > 0
-        ? Number(
-            (
-              availableScores.reduce(function (acc, cur) {
-                return acc + cur;
-              }, 0) / availableScores.length
-            ).toFixed(1)
-          )
-        : null;
+    var nilaiRata = null;
+    if (isBK) {
+      var stagesWithScores = [persiapan, pelaksanaan, evaluasi].filter(function (s) {
+        return s.skorMaksimal > 0 && s.terisi > 0;
+      });
+      if (stagesWithScores.length > 0) {
+        var sumSkor = stagesWithScores.reduce(function (acc, s) {
+          return acc + s.totalSkor;
+        }, 0);
+        var sumMax = stagesWithScores.reduce(function (acc, s) {
+          return acc + s.skorMaksimal;
+        }, 0);
+        nilaiRata = sumMax > 0 ? Number(((sumSkor / sumMax) * 100).toFixed(1)) : null;
+      }
+    } else {
+      var availableScores = [persiapan.nilai, pelaksanaan.nilai, evaluasi.nilai].filter(function (n) {
+        return n !== null;
+      });
+      nilaiRata =
+        availableScores.length > 0
+          ? Number(
+              (
+                availableScores.reduce(function (acc, cur) {
+                  return acc + cur;
+                }, 0) / availableScores.length
+              ).toFixed(1)
+            )
+          : null;
+    }
 
     var sudahLengkap = persiapan.terisi > 0 && pelaksanaan.terisi > 0 && evaluasi.terisi > 0;
 
@@ -1763,7 +2155,12 @@ function buildRekap_(guruList, aspekPersiapan, aspekPelaksanaan, aspekEvaluasi, 
       pelaksanaan: pelaksanaan,
       evaluasi: evaluasi,
       nilaiRata: nilaiRata,
-      predikatAkhir: availableScores.length > 0 ? hitungPredikat_(nilaiRata) : 'Belum Lengkap',
+      predikatAkhir:
+        nilaiRata !== null
+          ? isBK
+            ? hitungPredikatBk_(nilaiRata)
+            : hitungPredikat_(nilaiRata)
+          : 'Belum Lengkap',
       sudahLengkap: sudahLengkap,
     };
   });
@@ -1788,6 +2185,10 @@ function buildFullStatePayload_(ss) {
     return a.tahap === 'Evaluasi';
   });
 
+  var aspekKepsek = readAspekKepsek_(ss);
+  var berkasKepsek = readBerkasKepsek_(ss);
+  var penilaianKepsek = readPenilaianKepsek_(ss);
+
   var rekap = buildRekap_(guru, aspekPersiapan, aspekPelaksanaan, aspekEvaluasi, penilaian);
 
   return {
@@ -1801,6 +2202,9 @@ function buildFullStatePayload_(ss) {
     catatanTahap: catatanTahap,
     pengaturan: pengaturan,
     rekap: rekap,
+    aspekKepsek: aspekKepsek,
+    berkasKepsek: berkasKepsek,
+    penilaianKepsek: penilaianKepsek,
   };
 }
 
@@ -1944,14 +2348,35 @@ function getDefaultPoinBerkas_() {
   ];
 }
 
+function getDefaultAspekKepsek_() {
+  var komponen = 'Komponen 3 : Supervisi Kepada Guru dan Tenaga Kependidikan (PKKS 3)';
+  return [
+    { id: 'PKKS_1_A', komponen: komponen, noUrut: 1, uraianTugas: 'Merencanakan program supervisi guru dan tenaga kependidikan', kodeBukti: 'a', namaBukti: 'SK Supervisor', orderIndex: 1 },
+    { id: 'PKKS_1_B', komponen: komponen, noUrut: 1, uraianTugas: 'Merencanakan program supervisi guru dan tenaga kependidikan', kodeBukti: 'b', namaBukti: 'Jadwal supervisi guru', orderIndex: 2 },
+    { id: 'PKKS_1_C', komponen: komponen, noUrut: 1, uraianTugas: 'Merencanakan program supervisi guru dan tenaga kependidikan', kodeBukti: 'c', namaBukti: 'Instrumen supervisi guru', orderIndex: 3 },
+    { id: 'PKKS_1_D', komponen: komponen, noUrut: 1, uraianTugas: 'Merencanakan program supervisi guru dan tenaga kependidikan', kodeBukti: 'd', namaBukti: 'Program supervisi guru', orderIndex: 4 },
+    { id: 'PKKS_2_A', komponen: komponen, noUrut: 2, uraianTugas: 'Melaksanakan supervisi guru', kodeBukti: 'a', namaBukti: 'Daftar hadir guru dalam pelaksanaan supervisi', orderIndex: 5 },
+    { id: 'PKKS_2_B', komponen: komponen, noUrut: 2, uraianTugas: 'Melaksanakan supervisi guru', kodeBukti: 'b', namaBukti: 'Berita acara pelaksanaan supervisi guru', orderIndex: 6 },
+    { id: 'PKKS_2_C', komponen: komponen, noUrut: 2, uraianTugas: 'Melaksanakan supervisi guru', kodeBukti: 'c', namaBukti: 'Dokumentasi refleksi pelaksanaan supervisi guru', orderIndex: 7 },
+    { id: 'PKKS_2_D', komponen: komponen, noUrut: 2, uraianTugas: 'Melaksanakan supervisi guru', kodeBukti: 'd', namaBukti: 'Laporan pelaksanaan dan hasil supervisi guru', orderIndex: 8 },
+    { id: 'PKKS_3_A', komponen: komponen, noUrut: 3, uraianTugas: 'Melaksanakan supervisi terhadap tenaga kependidikan', kodeBukti: 'a', namaBukti: 'SK Tenaga kependidikan', orderIndex: 9 },
+    { id: 'PKKS_3_B', komponen: komponen, noUrut: 3, uraianTugas: 'Melaksanakan supervisi terhadap tenaga kependidikan', kodeBukti: 'b', namaBukti: 'Daftar hadir tenaga kependidikan dalam pelaksanaan tugas', orderIndex: 10 },
+    { id: 'PKKS_4_A', komponen: komponen, noUrut: 4, uraianTugas: 'Melaksanakan Evaluasi Supervisi Guru dan Tenaga Kependidikan', kodeBukti: 'a', namaBukti: 'Laporan hasil pelaksanaan evaluasi supervisi guru', orderIndex: 11 },
+    { id: 'PKKS_4_B', komponen: komponen, noUrut: 4, uraianTugas: 'Melaksanakan Evaluasi Supervisi Guru dan Tenaga Kependidikan', kodeBukti: 'b', namaBukti: 'Laporan hasil pelaksanaan evaluasi supervisi terhadap tenaga kependidikan', orderIndex: 12 },
+    { id: 'PKKS_5_A', komponen: komponen, noUrut: 5, uraianTugas: 'Menindaklanjuti hasil supervisi dalam rangka peningkatan profesionalisme guru dan Tenaga Kependidikan', kodeBukti: 'a', namaBukti: 'Laporan pelaksanaan tindak lanjut hasil supervisi guru', orderIndex: 13 },
+    { id: 'PKKS_5_B', komponen: komponen, noUrut: 5, uraianTugas: 'Menindaklanjuti hasil supervisi dalam rangka peningkatan profesionalisme guru dan Tenaga Kependidikan', kodeBukti: 'b', namaBukti: 'Laporan pelaksanaan tindak lanjut hasil supervisi tenaga kependidikan', orderIndex: 14 },
+  ];
+}
+
 function getDefaultBkAllAspek_() {
   return [
     {
       id: 'BK_P1',
       tahap: 'Persiapan',
-      kelompok: 'I. ADMINISTRASI PERENCANAAN (PROGRAM)',
-      aspek: 'Asesmen Kebutuhan (Analisis AKPD/AUM)',
-      kategoriDeskripsi: 'Ketersediaan dan kelengkapan dokumen asesmen kebutuhan peserta didik (AKPD/AUM).',
+      kelompok: 'BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM',
+      aspek: 'Keamanan & Kearsipan Data BK',
+      kategoriDeskripsi:
+        'Mengelola, menyimpan, dan memelihara data konseli secara aman, rapi, serta menjaga kerahasiaan sesuai kode etik.\n\nBukti Fisik:\n• Cumulative Record (CR) / Data Kumulatif\n• Tempat penyimpanan data khusus/terkunci\n• Format Peta Sosial & Biodata Siswa',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
       orderIndex: 101,
@@ -1959,9 +2384,10 @@ function getDefaultBkAllAspek_() {
     {
       id: 'BK_P2',
       tahap: 'Persiapan',
-      kelompok: 'I. ADMINISTRASI PERENCANAAN (PROGRAM)',
-      aspek: 'Program Tahunan',
-      kategoriDeskripsi: 'Ketersediaan dan kelengkapan dokumen Program Tahunan layanan BK.',
+      kelompok: 'BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM',
+      aspek: 'Pengembangan Program BK',
+      kategoriDeskripsi:
+        'Menyusun Program Tahunan/Semesteran BK yang memuat 4 komponen layanan komprehensif.\n\nBukti Fisik:\n• Dokumen Program BK Tahunan/Semesteran\n• Draft awal & Notulensi Rapat Perencanaan',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
       orderIndex: 102,
@@ -1969,9 +2395,10 @@ function getDefaultBkAllAspek_() {
     {
       id: 'BK_P3',
       tahap: 'Persiapan',
-      kelompok: 'I. ADMINISTRASI PERENCANAAN (PROGRAM)',
-      aspek: 'Program Semesteran (Promes)',
-      kategoriDeskripsi: 'Ketersediaan dan kelengkapan dokumen Program Semesteran (Promes) layanan BK.',
+      kelompok: 'BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM',
+      aspek: 'Rencana Operasional (Action Plan)',
+      kategoriDeskripsi:
+        'Menjabarkan program ke dalam rencana operasional dan RPLBK tiap kelas secara terstruktur.\n\nBukti Fisik:\n• Dokumen Action Plan per kelas\n• Kalender Pendidikan / Sekolah\n• Dokumen RPL / RPLBK terperinci',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
       orderIndex: 103,
@@ -1979,9 +2406,10 @@ function getDefaultBkAllAspek_() {
     {
       id: 'BK_P4',
       tahap: 'Persiapan',
-      kelompok: 'I. ADMINISTRASI PERENCANAAN (PROGRAM)',
-      aspek: 'Rencana Pelaksanaan Layanan (RPL)',
-      kategoriDeskripsi: 'Ketersediaan dan kelengkapan Rencana Pelaksanaan Layanan (RPL) Bimbingan dan Konseling.',
+      kelompok: 'BAGIAN I: SUPERVISI ADMINISTRASI & PERENCANAAN PROGRAM',
+      aspek: 'Manajemen & Tata Kelola Operasional',
+      kategoriDeskripsi:
+        'Menetapkan job description, tata kelola sarana/ anggaran, dan pencatatan harian kegiatan konselor.\n\nBukti Fisik:\n• Struktur Organisasi & Job Description\n• Jurnal Harian Konselor / Logbook\n• RAB BK & Inventaris Sarana-Prasarana',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
       orderIndex: 104,
@@ -1989,152 +2417,189 @@ function getDefaultBkAllAspek_() {
     {
       id: 'BK_P5',
       tahap: 'Persiapan',
-      kelompok: 'I. ADMINISTRASI PERENCANAAN (PROGRAM)',
-      aspek: 'Silabus/Peta Materi BK',
-      kategoriDeskripsi: 'Ketersediaan dan kelengkapan Silabus atau Peta Materi layanan BK.',
+      kelompok: 'BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA',
+      aspek: 'Pengembangan Instrumen Asesmen',
+      kategoriDeskripsi:
+        'Mengembangkan instrumen nontes (angket, ITP/ATP, DCM, sosiometri) & memfasilitasi psikotes.\n\nBukti Fisik:\n• Instrumen Nontes (Angket, DCM, Sosiometri)\n• Software/Hardcopy ITP-ATP\n• Berita Acara & Laporan Psikotes',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
       orderIndex: 105,
+    },
+    {
+      id: 'BK_P6',
+      tahap: 'Persiapan',
+      kelompok: 'BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA',
+      aspek: 'Pengolahan & Pemetaan Data',
+      kategoriDeskripsi:
+        'Menganalisis data hasil tes & nontes untuk memetakan profil kebutuhan siswa individual dan kelompok.\n\nBukti Fisik:\n• Profil/Peta Kebutuhan Siswa (Individu & Kelompok)\n• Laporan Analisis ITP/ATP & DCM',
+      tipePenilaian: 'skor',
+      targetMapel: 'BK',
+      orderIndex: 106,
+    },
+    {
+      id: 'BK_P7',
+      tahap: 'Persiapan',
+      kelompok: 'BAGIAN II: SUPERVISI ASESMEN & PEMETAAN KEBUTUHAN SISWA',
+      aspek: 'Pemanfaatan Hasil Asesmen',
+      kategoriDeskripsi:
+        'Menggunakan data asesmen untuk menetapkan prioritas program BK, penempatan, dan bimbingan karir.\n\nBukti Fisik:\n• Catatan Konsultasi dengan Stakeholder\n• Rekomendasi Penempatan/Peminatan\n• Catatan Bimbingan Belajar & Karir',
+      tipePenilaian: 'skor',
+      targetMapel: 'BK',
+      orderIndex: 107,
     },
     {
       id: 'BK_L1',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Jurnal/Buku Harian Guru BK',
-      kategoriDeskripsi: 'Pencatatan kegiatan layanan harian Guru BK secara tertib dan berkala.',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Pelaksanaan Layanan Dasar',
+      kategoriDeskripsi:
+        'Melaksanakan Bimbingan Klasikal & Bimbingan Kelompok secara terstruktur dan terevaluasi.\n\nBukti Fisik:\n• RPL Bimbingan Klasikal/Kelompok\n• Materi, Media, & Hasil Evaluasi Layanan\n• Jurnal Keterlaksanaan Bimbingan',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 101,
+      orderIndex: 108,
     },
     {
       id: 'BK_L2',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Buku Klasifikasi Masalah',
-      kategoriDeskripsi: 'Pemetaan dan klasifikasi permasalahan peserta didik (pribadi, sosial, belajar, karier).',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Layanan Responsif (Konseling & Krisis)',
+      kategoriDeskripsi:
+        'Mengkonseling siswa yang membutuhkan bantuan segera/krisis secara individual maupun kelompok.\n\nBukti Fisik:\n• Transkrip & Catatan Konseling Individu/Kelompok\n• Form Evaluasi & Monitoring Konseling',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 102,
+      orderIndex: 109,
     },
     {
       id: 'BK_L3',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Dokumentasi Konseling Perorangan',
-      kategoriDeskripsi: 'Kelengkapan catatan dan dokumentasi pelaksanaan layanan konseling perorangan.',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Kunjungan Rumah & Konferensi Kasus',
+      kategoriDeskripsi:
+        'Merancang, melaksanakan, dan melaporkan Kunjungan Rumah (Home Visit) dan Konferensi Kasus.\n\nBukti Fisik:\n• Surat Tugas & Form Izin Home Visit\n• Laporan Home Visit & Case Conference\n• Notulensi & Daftar Hadir Konferensi Kasus',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 103,
+      orderIndex: 110,
     },
     {
       id: 'BK_L4',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Dokumentasi Konseling Kelompok',
-      kategoriDeskripsi: 'Kelengkapan catatan dan dokumentasi pelaksanaan layanan konseling kelompok.',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Alih Tangan Kasus (Referral)',
+      kategoriDeskripsi:
+        'Melaksanakan prosedur rujukan kepada pihak yang lebih ahli (Psikolog, Dokter, Lembaga Terkait).\n\nBukti Fisik:\n• Surat Rujukan / Referral\n• Form Persetujuan Orang Tua (Informed Consent)\n• Bukti Komunikasi dengan Pihak Luar',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 104,
+      orderIndex: 111,
     },
     {
       id: 'BK_L5',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Dokumentasi Bimbingan Klasikal',
-      kategoriDeskripsi: 'Kelengkapan daftar hadir, materi, dan dokumentasi layanan bimbingan klasikal.',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Perencanaan Individual & Karir',
+      kategoriDeskripsi:
+        'Membantu siswa menyusun tujuan pendidikan, pilihan studi lanjut/PT, dan pengembangan karir.\n\nBukti Fisik:\n• Individual Career Plan / Jurnal Karir Siswa\n• Laporan Konsultasi Studi Lanjut\n• Dokumen Pelatihan Kewirausahaan Siswa',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 105,
+      orderIndex: 112,
     },
     {
       id: 'BK_L6',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Catatan Home Visit',
-      kategoriDeskripsi: 'Dokumentasi kunjungan rumah (home visit) beserta tindak lanjut penanganan kasus.',
+      kelompok: 'BAGIAN III: SUPERVISI AKADEMIK / PELAKSANAAN LAYANAN BK',
+      aspek: 'Pemanfaatan Media & Teknologi BK',
+      kategoriDeskripsi:
+        'Mengembangkan dan memanfaatkan media/teknologi informasi dalam pemberian layanan BK.\n\nBukti Fisik:\n• Media BK (Infografis, Poster, Video, Modul)\n• Pemanfaatan SIM-BK / Media Sosial Sekolah',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 106,
+      orderIndex: 113,
     },
     {
       id: 'BK_L7',
       tahap: 'Pelaksanaan',
-      kelompok: 'II. ADMINISTRASI PELAKSANAAN LAYANAN',
-      aspek: 'Buku Referal (Alih Tangan Kasus)',
-      kategoriDeskripsi: 'Pencatatan dan dokumentasi alih tangan kasus (referal) kepada pihak terkait.',
+      kelompok: 'BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM',
+      aspek: 'Kolaborasi Internal Sekolah',
+      kategoriDeskripsi:
+        'Bekerja sama secara aktif dengan guru mata pelajaran, wali kelas, dan pimpinan sekolah.\n\nBukti Fisik:\n• Catatan Rapat Koordinasi dengan Wali Kelas/Guru\n• Jadwal Kolaborasi Program Remidial/Pengayaan',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 107,
+      orderIndex: 114,
+    },
+    {
+      id: 'BK_L8',
+      tahap: 'Pelaksanaan',
+      kelompok: 'BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM',
+      aspek: 'Kemitraan Orang Tua & Masyarakat',
+      kategoriDeskripsi:
+        'Membangun komunikasi dan kemitraan strategis dengan orang tua serta lembaga/instansi luar.\n\nBukti Fisik:\n• Notulensi Pertemuan / Konsultasi Orang Tua\n• Dokumen MoU / Kerja Sama Eksternal\n• Grup Komunikasi Orang Tua/Masyarakat',
+      tipePenilaian: 'skor',
+      targetMapel: 'BK',
+      orderIndex: 115,
+    },
+    {
+      id: 'BK_L9',
+      tahap: 'Pelaksanaan',
+      kelompok: 'BAGIAN IV: SUPERVISI KOLABORASI, KERJASAMA, & DUKUNGAN SISTEM',
+      aspek: 'Integrasi Program Kokurikuler',
+      kategoriDeskripsi:
+        'Merancang program kokurikuler berbasis pengembangan karakter, etika, dan kepemimpinan.\n\nBukti Fisik:\n• Dokumen Rencana Kegiatan Kokurikuler\n• Laporan Evaluasi Keterampilan Sosial & Karakter',
+      tipePenilaian: 'skor',
+      targetMapel: 'BK',
+      orderIndex: 116,
     },
     {
       id: 'BK_E1',
       tahap: 'Evaluasi',
-      kelompok: 'III. ADMINISTRASI EVALUASI & TINDAK LANJUT',
-      aspek: 'Evaluasi Proses',
-      kategoriDeskripsi: 'Pelaksanaan dan dokumentasi evaluasi proses layanan bimbingan dan konseling.',
+      kelompok: 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL',
+      aspek: 'Evaluasi Program BK',
+      kategoriDeskripsi:
+        'Mengevaluasi efektivitas proses dan hasil pelaksanaan program BK secara periodik.\n\nBukti Fisik:\n• Instrumen & Laporan Evaluasi Program\n• Data Hasil Analisis & Refleksi Diri Konselor',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 101,
+      orderIndex: 117,
     },
     {
       id: 'BK_E2',
       tahap: 'Evaluasi',
-      kelompok: 'III. ADMINISTRASI EVALUASI & TINDAK LANJUT',
-      aspek: 'Evaluasi Hasil (Laiseg, Laijapen, Laijapang)',
-      kategoriDeskripsi: 'Pelaksanaan penilaian segera (Laiseg), jangka pendek (Laijapen), dan jangka panjang (Laijapang).',
+      kelompok: 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL',
+      aspek: 'Pelaporan & Akuntabilitas',
+      kategoriDeskripsi:
+        'Mempertanggungjawabkan ketercapaian program BK secara tertulis dan lisan kepada stakeholder.\n\nBukti Fisik:\n• Laporan Tahunan / Semesteran BK\n• Bukti Presentasi Laporan ke Kepala Sekolah',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 102,
+      orderIndex: 118,
     },
     {
       id: 'BK_E3',
       tahap: 'Evaluasi',
-      kelompok: 'III. ADMINISTRASI EVALUASI & TINDAK LANJUT',
-      aspek: 'Laporan Bulanan/Semesteran',
-      kategoriDeskripsi: 'Penyusunan laporan pelaksanaan program BK secara bulanan dan semesteran.',
+      kelompok: 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL',
+      aspek: 'Supervisi Latihan Profesional (Jika Ada)',
+      kategoriDeskripsi:
+        'Membimbing, memonitor, dan menilai mahasiswa calon konselor / Praktik PPL.\n\nBukti Fisik:\n• Jurnal Supervisi Mahasiswa PLP\n• Lembar Penilaian & Catatan Bimbingan',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 103,
+      orderIndex: 119,
     },
     {
       id: 'BK_E4',
       tahap: 'Evaluasi',
-      kelompok: 'III. ADMINISTRASI EVALUASI & TINDAK LANJUT',
-      aspek: 'Analisis Tindak Lanjut',
-      kategoriDeskripsi: 'Analisis hasil evaluasi layanan dan penyusunan rencana tindak lanjut perbaikan.',
+      kelompok: 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL',
+      aspek: 'Aktivitas Organisasi Profesi BK',
+      kategoriDeskripsi:
+        'Aktif dalam organisasi MGBK/ABKIN dan berpartisipasi dalam kegiatan pengembangan profesi.\n\nBukti Fisik:\n• KTA ABKIN / MGBK & Bukti Iuran\n• SK Pengurus / Sertifikat Kegiatan MGBK',
       tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 104,
+      orderIndex: 120,
     },
     {
       id: 'BK_E5',
       tahap: 'Evaluasi',
-      kelompok: 'IV. SARANA PRASARANA PENUNJANG',
-      aspek: 'Ruang Konseling (Privat)',
-      kategoriDeskripsi: 'Kondisi fasilitas: Layak / Tidak (isikan kelayakan dan kondisi ruang konseling privat).',
-      tipePenilaian: 'teks',
+      kelompok: 'BAGIAN V: SUPERVISI EVALUASI, PELAPORAN, & PENGEMBANGAN PROFESIONAL',
+      aspek: 'Pengembangan Diri & Karya Ilmiah',
+      kategoriDeskripsi:
+        'Mengikuti Diklat/Seminar, studi lanjut, serta melakukan PTBK atau publikasi karya ilmiah.\n\nBukti Fisik:\n• Sertifikat Diklat / Seminar / Webinar\n• Proposal / Laporan PTBK\n• Artikel Jurnal / Prosiding',
+      tipePenilaian: 'skor',
       targetMapel: 'BK',
-      orderIndex: 105,
-    },
-    {
-      id: 'BK_E6',
-      tahap: 'Evaluasi',
-      kelompok: 'IV. SARANA PRASARANA PENUNJANG',
-      aspek: 'Kotak Masalah / Papan Bimbingan',
-      kategoriDeskripsi: 'Kondisi fasilitas: Ada / Tidak (isikan ketersediaan kotak masalah atau papan bimbingan).',
-      tipePenilaian: 'teks',
-      targetMapel: 'BK',
-      orderIndex: 106,
-    },
-    {
-      id: 'BK_E7',
-      tahap: 'Evaluasi',
-      kelompok: 'IV. SARANA PRASARANA PENUNJANG',
-      aspek: 'Lemari Arsip (Terkunci/Rahasia)',
-      kategoriDeskripsi: 'Kondisi fasilitas: Ada / Tidak (isikan ketersediaan lemari arsip terkunci untuk kerahasiaan data).',
-      tipePenilaian: 'teks',
-      targetMapel: 'BK',
-      orderIndex: 107,
+      orderIndex: 121,
     },
   ];
 }
@@ -2398,5 +2863,6 @@ function createDefaultSeedData_() {
     penilaian: penilaian,
     catatanTahap: catatanTahap,
     pengaturan: pengaturan,
+    aspekKepsek: getDefaultAspekKepsek_(),
   };
 }

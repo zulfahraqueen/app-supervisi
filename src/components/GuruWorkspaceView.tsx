@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 import type { AppDatabasePayload, UserAccount } from '../types';
+import { isGuruBK } from '../types';
 import { uploadBerkasGuruClient } from '../services/sadigClient';
 
 interface GuruWorkspaceViewProps {
@@ -290,25 +291,37 @@ export function GuruWorkspaceView({
           </p>
         ) : (
           <div className="divide-y divide-slate-200">
-            {catatanList.map((c) => (
-              <div key={c.tahap} className="py-4 first:pt-0 last:pb-0 space-y-1.5 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900">Tahap {c.tahap}</span>
-                  <span className="text-xs text-slate-500 font-mono-tabular">
-                    Penilai: {c.penilai} · {c.updatedAt}
-                  </span>
+            {catatanList.map((c) => {
+              const isBK = isGuruBK(guru.mataPelajaran);
+              return (
+                <div key={c.tahap} className="py-4 first:pt-0 last:pb-0 space-y-1.5 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900">Tahap {c.tahap}</span>
+                    <span className="text-xs text-slate-500 font-mono-tabular">
+                      Penilai: {c.penilai} · {c.updatedAt}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    <strong>
+                      {isBK ? 'Indikator Memadai / Kelebihan:' : 'Masalah:'}
+                    </strong>{' '}
+                    {c.masalah || '-'}
+                  </p>
+                  <p className="text-xs text-slate-700">
+                    <strong>
+                      {isBK ? 'Indikator Perlu Ditingkatkan / Kekurangan:' : 'Pemecahan:'}
+                    </strong>{' '}
+                    {c.pemecahan || '-'}
+                  </p>
+                  <p className="text-xs text-slate-700">
+                    <strong>
+                      {isBK ? 'Rencana Tindak Lanjut (Action Plan):' : 'Rencana Tindak Lanjut:'}
+                    </strong>{' '}
+                    {c.rencanaTL || '-'}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-700">
-                  <strong>Masalah:</strong> {c.masalah || '-'}
-                </p>
-                <p className="text-xs text-slate-700">
-                  <strong>Pemecahan:</strong> {c.pemecahan || '-'}
-                </p>
-                <p className="text-xs text-slate-700">
-                  <strong>Rencana Tindak Lanjut:</strong> {c.rencanaTL || '-'}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -6,7 +6,16 @@ import type {
   TahapSupervisi,
   UserAccount,
 } from '../types';
-import { SKALA_RUBRIK, getAspekForGuru, hitungPredikat, isGuruBK } from '../types';
+import {
+  BK_BAGIAN_SUBTITLES,
+  SKALA_RUBRIK,
+  SKALA_RUBRIK_BK,
+  getAspekForGuru,
+  hitungPredikat,
+  hitungPredikatBK,
+  isGuruBK,
+  parseAspekDeskripsi,
+} from '../types';
 import { savePenilaianClient } from '../services/sadigClient';
 
 interface PenilaianFormViewProps {
@@ -38,7 +47,7 @@ export function PenilaianFormView({
   const [selectedGuruId, setSelectedGuruId] = useState<string>(
     initialGuruId || assignedGuru[0]?.id || ''
   );
-  const [scores, setScores] = useState<Record<string, 1 | 2 | 3 | 4>>({});
+  const [scores, setScores] = useState<Record<string, 1 | 2 | 3 | 4 | 5>>({});
   const [reflections, setReflections] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [masalah, setMasalah] = useState('');
@@ -71,7 +80,7 @@ export function PenilaianFormView({
 
   const syncFromSavedData = useCallback(() => {
     if (!activeGuru) return;
-    const nextScores: Record<string, 1 | 2 | 3 | 4> = {};
+    const nextScores: Record<string, 1 | 2 | 3 | 4 | 5> = {};
     const nextReflections: Record<string, string> = {};
     const nextNotes: Record<string, string> = {};
     aspekList.forEach((a) => {
@@ -117,10 +126,32 @@ export function PenilaianFormView({
   const hasAnyText = textAspeks.length > 0;
 
   const totalSkor = numericAspeks.reduce((acc, a) => acc + (scores[a.id] || 0), 0);
-  const maxSkor = numericAspeks.length * 4;
+  const maxScale = isBK ? 5 : 4;
+  const maxSkor = numericAspeks.length * maxScale;
   const nilaiPct = maxSkor > 0 ? Number(((totalSkor / maxSkor) * 100).toFixed(1)) : 0;
-  const predikat = hitungPredikat(nilaiPct);
+  const predikat = isBK ? hitungPredikatBK(nilaiPct) : hitungPredikat(nilaiPct);
   const filledReflections = textAspeks.filter((a) => (reflections[a.id] || '').trim().length > 0).length;
+
+  const bkStartNumber = useMemo(() => {
+    if (!isBK || !activeGuru) return 1;
+    if (tahap === 'Persiapan') return 1;
+    const pCount = getAspekForGuru(data.aspekPersiapan, 'Persiapan', activeGuru.mataPelajaran).length;
+    if (tahap === 'Pelaksanaan') return 1 + pCount;
+    const lCount = getAspekForGuru(data.aspekPelaksanaan, 'Pelaksanaan', activeGuru.mataPelajaran).length;
+    return 1 + pCount + lCount;
+  }, [isBK, activeGuru, tahap, data.aspekPersiapan, data.aspekPelaksanaan]);
+
+  const groupedBkAspek = useMemo(() => {
+    if (!isBK) return [];
+    const groups: Array<{ kelompok: string; items: Array<{ no: number; aspek: AspekItem }> }> = [];
+    aspekList.forEach((aspek, idx) => {
+      const no = bkStartNumber + idx;
+      const existing = groups.find((g) => g.kelompok === aspek.kelompok);
+      if (existing) existing.items.push({ no, aspek });
+      else groups.push({ kelompok: aspek.kelompok, items: [{ no, aspek }] });
+    });
+    return groups;
+  }, [isBK, aspekList, bkStartNumber]);
 
   function handleStartRevision() {
     setIsRevising(true);
@@ -197,7 +228,9 @@ export function PenilaianFormView({
             Input Penilaian Tahap {tahap}
           </h3>
           <p className="text-xs text-slate-500">
-            {isTextOnly
+            {isBK
+              ? 'Petunjuk Pengisian: Pilih skala nilai (1–5) berdasarkan ketersediaan bukti fisik dan keterlaksanaan kegiatan.'
+              : isTextOnly
               ? 'Penilaian pasca pelaksanaan diisi dengan Hasil Dialog Refleksi antara Supervisor dan Guru dalam bentuk teks.'
               : 'Skala Kurikulum Merdeka: 1 (Kurang), 2 (Cukup), 3 (Baik), 4 (Amat Baik)'}
           </p>
@@ -205,7 +238,7 @@ export function PenilaianFormView({
             <p className="text-xs font-semibold text-emerald-700">
               Instrumen Aktif:{' '}
               {isBK
-                ? 'Administrasi Bimbingan dan Konseling (BK)'
+                ? 'Instrumen Supervisi Administrasi Bimbingan dan Konseling (BK) — Skala 1–5'
                 : `Supervisi Akademik (${activeGuru.mataPelajaran})`}
             </p>
           )}
@@ -369,160 +402,303 @@ export function PenilaianFormView({
 
           {/* Rubric Guide */}
           {numericAspeks.length > 0 && (
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              {SKALA_RUBRIK.map((r) => (
-                <div key={r.skor} className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
-                  <div className="text-xs font-bold text-slate-900 font-mono-tabular">
-                    Skor {r.skor} — {r.label}
+            isBK ? (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                {SKALA_RUBRIK_BK.map((r) => (
+                  <div key={r.skor} className="bg-white border border-slate-200 rounded-lg px-3 py-2.5">
+                    <div className="text-xs font-bold text-slate-900 font-mono-tabular">
+                      {r.skor}: {r.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{r.ringkas}</div>
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{r.ringkas}</div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {SKALA_RUBRIK.map((r) => (
+                  <div key={r.skor} className="bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+                    <div className="text-xs font-bold text-slate-900 font-mono-tabular">
+                      Skor {r.skor} — {r.label}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{r.ringkas}</div>
+                  </div>
+                ))}
+              </div>
+            )
           )}
 
           {/* Aspects Table */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4 w-12 text-center">No</th>
-                    <th className="py-3 px-4">Aspek &amp; Deskripsi Indikator ({tahap})</th>
-                    <th className="py-3 px-4 min-w-[260px]">
-                      {isTextOnly
-                        ? 'Hasil Dialog Refleksi (Supervisor & Guru)'
-                        : hasAnyText
-                        ? isBK
-                          ? 'Skor (1–4) / Kondisi Fasilitas'
-                          : 'Skor (1–4) / Hasil Dialog Refleksi'
-                        : 'Skor (1–4)'}
-                    </th>
-                    <th className="py-3 px-4 w-56">Catatan Penilai</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 text-sm">
-                  {aspekList.map((aspek, idx) => {
-                    const isTextRow = aspek.tipePenilaian === 'teks';
-                    const currentSkor = scores[aspek.id] || 3;
-                    return (
-                      <tr key={aspek.id} className="hover:bg-slate-50/60 align-top">
-                        <td className="py-3.5 px-4 text-center font-mono-tabular text-slate-600">
-                          {idx + 1}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="text-[11px] font-semibold text-emerald-700 mb-0.5">
-                            {aspek.kelompok}
-                          </div>
-                          <div className="font-semibold text-slate-900">{aspek.aspek}</div>
-                          {aspek.kategoriDeskripsi && (
-                            <p className="text-xs text-slate-500 mt-1">{aspek.kategoriDeskripsi}</p>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {isTextRow ? (
-                            <textarea
-                              rows={3}
-                              required
+              {isBK ? (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                      <th className="py-3 px-3 w-12 text-center">No</th>
+                      <th className="py-3 px-4 min-w-[240px]">Aspek Penilaian &amp; Indikator</th>
+                      <th className="py-3 px-4 min-w-[230px]">Bukti Fisik yang Diverifikasi</th>
+                      <th className="py-3 px-3 text-center min-w-[235px]">Skala Nilai (1–5)</th>
+                      <th className="py-3 px-4 w-52">Catatan Supervisor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-sm">
+                    {groupedBkAspek.map((group) => (
+                      <React.Fragment key={group.kelompok}>
+                        <tr className="bg-[#1e3a8a] text-white">
+                          <td colSpan={5} className="py-2.5 px-4">
+                            <div className="text-xs font-extrabold uppercase tracking-wide">
+                              {group.kelompok}
+                            </div>
+                            {BK_BAGIAN_SUBTITLES[group.kelompok] && (
+                              <div className="text-[11px] italic text-sky-200 mt-0.5">
+                                {BK_BAGIAN_SUBTITLES[group.kelompok]}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                        {group.items.map(({ no, aspek }) => {
+                          const isTextRow = aspek.tipePenilaian === 'teks';
+                          const currentSkor = scores[aspek.id] || 3;
+                          const parsed = parseAspekDeskripsi(aspek.kategoriDeskripsi);
+                          return (
+                            <tr key={aspek.id} className="hover:bg-slate-50/60 align-top">
+                              <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-slate-700">
+                                {no}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <div className="font-bold text-slate-900">{aspek.aspek}</div>
+                                {parsed.indikator && (
+                                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                                    {parsed.indikator}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                {parsed.buktiFisik.length > 0 ? (
+                                  <ul className="space-y-1 text-xs text-slate-600">
+                                    {parsed.buktiFisik.map((b, bIdx) => (
+                                      <li key={bIdx} className="flex items-start gap-1.5">
+                                        <span className="text-slate-400 shrink-0">•</span>
+                                        <span>{b}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <span className="text-xs text-slate-400">-</span>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-3">
+                                {isTextRow ? (
+                                  <textarea
+                                    rows={3}
+                                    required
+                                    disabled={isLockedAfterSave}
+                                    value={reflections[aspek.id] || ''}
+                                    onChange={(e) =>
+                                      setReflections((prev) => ({
+                                        ...prev,
+                                        [aspek.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Tuliskan keterangan kondisi/catatan..."
+                                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                                  />
+                                ) : (
+                                  <div className="flex items-center justify-center gap-1.5">
+                                    {([1, 2, 3, 4, 5] as const).map((val) => (
+                                      <button
+                                        key={val}
+                                        type="button"
+                                        disabled={isLockedAfterSave}
+                                        onClick={() =>
+                                          setScores((prev) => ({ ...prev, [aspek.id]: val }))
+                                        }
+                                        className={`w-9 h-9 rounded-lg text-xs font-bold font-mono-tabular transition-colors border ${
+                                          currentSkor === val
+                                            ? 'bg-emerald-600 text-white border-emerald-600'
+                                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                        } ${isLockedAfterSave ? 'opacity-80 cursor-not-allowed' : ''}`}
+                                      >
+                                        {val}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <input
+                                  type="text"
+                                  disabled={isLockedAfterSave}
+                                  value={notes[aspek.id] || ''}
+                                  onChange={(e) =>
+                                    setNotes((prev) => ({ ...prev, [aspek.id]: e.target.value }))
+                                  }
+                                  placeholder="Catatan supervisor..."
+                                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </React.Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4 w-12 text-center">No</th>
+                      <th className="py-3 px-4">Aspek &amp; Deskripsi Indikator ({tahap})</th>
+                      <th className="py-3 px-4 min-w-[260px]">
+                        {isTextOnly
+                          ? 'Hasil Dialog Refleksi (Supervisor & Guru)'
+                          : hasAnyText
+                          ? 'Skor (1–4) / Hasil Dialog Refleksi'
+                          : 'Skor (1–4)'}
+                      </th>
+                      <th className="py-3 px-4 w-56">Catatan Penilai</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-sm">
+                    {aspekList.map((aspek, idx) => {
+                      const isTextRow = aspek.tipePenilaian === 'teks';
+                      const currentSkor = scores[aspek.id] || 3;
+                      return (
+                        <tr key={aspek.id} className="hover:bg-slate-50/60 align-top">
+                          <td className="py-3.5 px-4 text-center font-mono-tabular text-slate-600">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="text-[11px] font-semibold text-emerald-700 mb-0.5">
+                              {aspek.kelompok}
+                            </div>
+                            <div className="font-semibold text-slate-900">{aspek.aspek}</div>
+                            {aspek.kategoriDeskripsi && (
+                              <p className="text-xs text-slate-500 mt-1">{aspek.kategoriDeskripsi}</p>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            {isTextRow ? (
+                              <textarea
+                                rows={3}
+                                required
+                                disabled={isLockedAfterSave}
+                                value={reflections[aspek.id] || ''}
+                                onChange={(e) =>
+                                  setReflections((prev) => ({
+                                    ...prev,
+                                    [aspek.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Tuliskan hasil dialog refleksi antara Supervisor dan Guru..."
+                                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                              />
+                            ) : (
+                              <div className="flex items-center justify-center gap-1.5">
+                                {([1, 2, 3, 4] as const).map((val) => (
+                                  <button
+                                    key={val}
+                                    type="button"
+                                    disabled={isLockedAfterSave}
+                                    onClick={() =>
+                                      setScores((prev) => ({ ...prev, [aspek.id]: val }))
+                                    }
+                                    className={`w-9 h-9 rounded-lg text-xs font-bold font-mono-tabular transition-colors border ${
+                                      currentSkor === val
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                                    } ${isLockedAfterSave ? 'opacity-80 cursor-not-allowed' : ''}`}
+                                  >
+                                    {val}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <input
+                              type="text"
                               disabled={isLockedAfterSave}
-                              value={reflections[aspek.id] || ''}
+                              value={notes[aspek.id] || ''}
                               onChange={(e) =>
-                                setReflections((prev) => ({
-                                  ...prev,
-                                  [aspek.id]: e.target.value,
-                                }))
+                                setNotes((prev) => ({ ...prev, [aspek.id]: e.target.value }))
                               }
-                              placeholder={
-                                isBK
-                                  ? 'Tuliskan kondisi fasilitas (Layak/Tidak atau Ada/Tidak) dan keterangan...'
-                                  : 'Tuliskan hasil dialog refleksi antara Supervisor dan Guru...'
-                              }
+                              placeholder="Catatan singkat aspek..."
                               className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                             />
-                          ) : (
-                            <div className="flex items-center justify-center gap-1.5">
-                              {([1, 2, 3, 4] as const).map((val) => (
-                                <button
-                                  key={val}
-                                  type="button"
-                                  disabled={isLockedAfterSave}
-                                  onClick={() =>
-                                    setScores((prev) => ({ ...prev, [aspek.id]: val }))
-                                  }
-                                  className={`w-9 h-9 rounded-lg text-xs font-bold font-mono-tabular transition-colors border ${
-                                    currentSkor === val
-                                      ? 'bg-emerald-600 text-white border-emerald-600'
-                                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                                  } ${isLockedAfterSave ? 'opacity-80 cursor-not-allowed' : ''}`}
-                                >
-                                  {val}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <input
-                            type="text"
-                            disabled={isLockedAfterSave}
-                            value={notes[aspek.id] || ''}
-                            onChange={(e) =>
-                              setNotes((prev) => ({ ...prev, [aspek.id]: e.target.value }))
-                            }
-                            placeholder="Catatan singkat aspek..."
-                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
 
           {/* Masalah, Pemecahan, Rencana Tindak Lanjut */}
           <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <h4 className="text-sm font-bold text-slate-900">
-              Catatan Hasil Supervisi ({tahap})
+              {isBK
+                ? `CATATAN HASIL SUPERVISI KLINIS (POST-CONFERENCE) — Tahap ${tahap}`
+                : `Catatan Hasil Supervisi (${tahap})`}
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  1. Masalah yang dihadapi
+                  {isBK
+                    ? '1. Indikator yang Sudah Memadai / Kelebihan'
+                    : '1. Masalah yang dihadapi'}
                 </label>
                 <textarea
                   rows={3}
                   disabled={isLockedAfterSave}
                   value={masalah}
                   onChange={(e) => setMasalah(e.target.value)}
-                  placeholder="Temuan kendala atau area peningkatan..."
+                  placeholder={
+                    isBK
+                      ? 'Tuliskan indikator yang sudah memadai dan kelebihan pelaksanaan...'
+                      : 'Temuan kendala atau area peningkatan...'
+                  }
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  2. Pemecahan masalah
+                  {isBK
+                    ? '2. Indikator yang Perlu Ditingkatkan / Kekurangan'
+                    : '2. Pemecahan masalah'}
                 </label>
                 <textarea
                   rows={3}
                   disabled={isLockedAfterSave}
                   value={pemecahan}
                   onChange={(e) => setPemecahan(e.target.value)}
-                  placeholder="Solusi atau pendampingan yang disepakati..."
+                  placeholder={
+                    isBK
+                      ? 'Tuliskan indikator yang perlu ditingkatkan / kekurangan...'
+                      : 'Solusi atau pendampingan yang disepakati...'
+                  }
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  3. Rencana tindak lanjut
+                  {isBK
+                    ? '3. Rencana Tindak Lanjut (Action Plan) Pembinaan'
+                    : '3. Rencana tindak lanjut'}
                 </label>
                 <textarea
                   rows={3}
                   disabled={isLockedAfterSave}
                   value={rencanaTL}
                   onChange={(e) => setRencanaTL(e.target.value)}
-                  placeholder="Langkah perbaikan pada siklus berikutnya..."
+                  placeholder={
+                    isBK
+                      ? 'Tuliskan rencana tindak lanjut (action plan) pembinaan...'
+                      : 'Langkah perbaikan pada siklus berikutnya...'
+                  }
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600 disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
                 />
               </div>
